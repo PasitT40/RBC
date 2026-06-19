@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { DocumentSnapshot, Firestore } from "firebase-admin/firestore";
 import { HttpError } from "../lib/http.js";
+import { buildProductSearchKeywords, buildProductSearchText } from "../lib/product-search.js";
 import { listProductsRoute, searchProductsRoute, getProductBySlugRoute } from "../routes/products.js";
 import type { Request } from "firebase-functions/v2/https";
 
@@ -9,14 +10,40 @@ function makeDoc(id: string, data: Record<string, unknown>): DocumentSnapshot {
 }
 
 function makeChain(docs: DocumentSnapshot[]) {
+  const filters: Array<{ field: string; op: string; value: unknown }> = [];
+  let limitCount: number | null = null;
+
+  const readField = (doc: DocumentSnapshot, field: string) => field === "__name__" ? doc.id : doc.get(field);
+  const matchesFilter = (doc: DocumentSnapshot, filter: { field: string; op: string; value: unknown }) => {
+    const value = readField(doc, filter.field);
+    if (filter.op === "==") return value === filter.value;
+    if (filter.op === "in") return Array.isArray(filter.value) && filter.value.includes(value);
+    if (filter.op === ">=") return typeof value === "number" && typeof filter.value === "number" && value >= filter.value;
+    if (filter.op === "<=") return typeof value === "number" && typeof filter.value === "number" && value <= filter.value;
+    if (filter.op === "array-contains-any") {
+      return Array.isArray(value) && Array.isArray(filter.value) && filter.value.some((term) => value.includes(term));
+    }
+    return true;
+  };
+
   const q: any = {
-    where: () => q,
+    where: (field: unknown, op: string, value: unknown) => {
+      filters.push({ field: typeof field === "string" ? field : "__name__", op, value });
+      return q;
+    },
     orderBy: () => q,
-    limit: () => q,
+    limit: (count: number) => {
+      limitCount = count;
+      return q;
+    },
     startAt: () => q,
     endAt: () => q,
     startAfter: () => q,
-    get: async () => ({ docs, empty: docs.length === 0 }),
+    get: async () => {
+      const filteredDocs = docs.filter((doc) => filters.every((filter) => matchesFilter(doc, filter)));
+      const limitedDocs = limitCount === null ? filteredDocs : filteredDocs.slice(0, limitCount);
+      return { docs: limitedDocs, empty: limitedDocs.length === 0 };
+    },
   };
   return q;
 }
@@ -44,13 +71,18 @@ function makeReq(query: Record<string, unknown> = {}): Request {
 }
 
 function makeProductDoc(i: number, overrides: Record<string, unknown> = {}): DocumentSnapshot {
-  return makeDoc(`prod${i}`, {
+  const product = {
     name: `Product ${i}`,
     slug: `product-${i}`,
     show: true,
     is_deleted: false,
     status: "ACTIVE",
     ...overrides,
+  };
+  return makeDoc(`prod${i}`, {
+    ...product,
+    search_text: buildProductSearchText(product),
+    search_keywords: buildProductSearchKeywords(product),
   });
 }
 
@@ -122,16 +154,32 @@ describe("searchProductsRoute", () => {
     await expect(searchProductsRoute(db, makeReq({ q: "   " }))).rejects.toMatchObject({ status: 400 });
   });
 
-  it("returns items array for valid query", async () => {
-    const db = makeDb({ products: [makeProductDoc(1)] });
-    const result = await searchProductsRoute(db, makeReq({ q: "canon" }));
-    expect(result).toHaveProperty("items");
-    expect(Array.isArray(result.items)).toBe(true);
+  it("returns case-insensitive matches for non-leading words", async () => {
+    const db = makeDb({ products: [makeProductDoc(1, { name: "Canon PowerShot G7X" })] });
+    const result = await searchProductsRoute(db, makeReq({ q: "powershot" }));
+    expect(result.items.map((item) => item.name)).toEqual(["Canon PowerShot G7X"]);
   });
 
   it("returns empty items when no matching products", async () => {
-    const db = makeDb({ products: [] });
+    const db = makeDb({ products: [makeProductDoc(1, { name: "Canon PowerShot G7X" })] });
     const result = await searchProductsRoute(db, makeReq({ q: "nonexistent" }));
+    expect(result.items).toEqual([]);
+  });
+
+  it("requires every query term to match after candidate lookup", async () => {
+    const db = makeDb({
+      products: [
+        makeProductDoc(1, { name: "Canon AE-1" }),
+        makeProductDoc(2, { name: "Canon PowerShot G7X" }),
+      ],
+    });
+    const result = await searchProductsRoute(db, makeReq({ q: "canon g7x" }));
+    expect(result.items.map((item) => item.name)).toEqual(["Canon PowerShot G7X"]);
+  });
+
+  it("does not return reserved products", async () => {
+    const db = makeDb({ products: [makeProductDoc(1, { name: "Canon PowerShot G7X", status: "RESERVED" })] });
+    const result = await searchProductsRoute(db, makeReq({ q: "canon" }));
     expect(result.items).toEqual([]);
   });
 });

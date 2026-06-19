@@ -28,7 +28,7 @@ type ProductRow = {
 const isProductRow = (value: Record<string, any>): value is ProductRow =>
   typeof value.id === "string";
 
-const { getProducts, toggleShow, deleteProduct, setReserved, setActive } = useProductsFirestore();
+const { getProducts, searchProductsByKeyword, toggleShow, deleteProduct, setReserved, setActive } = useProductsFirestore();
 const { confirmSale, undoSale } = useOrdersFirestore();
 const appToast = useAppToast();
 
@@ -395,6 +395,26 @@ const statusBadgeClass = (item: ProductRow) => {
 }
 
 onMounted(loadProducts);
+
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
+watch(search, (val) => {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(async () => {
+    if (val && val.trim()) {
+      loading.value = true;
+      try {
+        const result = await searchProductsByKeyword(val.trim(), { includeDeleted: true });
+        products.value = result.filter(isProductRow);
+      } catch (e) {
+        appToast.error(e, "ค้นหาไม่สำเร็จ");
+      } finally {
+        loading.value = false;
+      }
+    } else {
+      await loadProducts();
+    }
+  }, 400);
+});
 </script>
 
 <template>
@@ -444,7 +464,6 @@ onMounted(loadProducts);
           :headers="headers"
           :items="filteredProducts"
           :loading="loading"
-          :search="search"
           v-model:sort-by="sortBy"
           item-value="id"
           items-per-page="10"

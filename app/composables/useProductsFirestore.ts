@@ -5,8 +5,11 @@ import {
   assertActivatableProduct,
   assertDeletableProduct,
   assertReservableProduct,
+  buildProductSearchKeywords,
+  buildProductSearchText,
   getProductStatus,
   isSoftDeletedProduct,
+  normalizeProductSearchText,
 } from "./firestore/products";
 import { normalizeProductCondition } from "./firestore/condition";
 import { assertPublicReadyProduct, normalizeProductSlug, sanitizeProductImageUrls } from "./firestore/publication";
@@ -114,6 +117,23 @@ export function useProductsFirestore() {
     return page.items;
   };
 
+  const searchProductsByKeyword = async (keyword: string, options: { includeDeleted?: boolean } = {}): Promise<ProductRecord[]> => {
+    const normalized = normalizeProductSearchText(keyword);
+    if (!normalized) return getProducts(50, options);
+
+    const firstWord = normalized.split(" ")[0];
+    const q = query(
+      collection($db, "products"),
+      where("search_keywords", "array-contains", firstWord),
+      orderBy("created_at", "desc"),
+      limit(200),
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({ id: d.id, ...d.data() } as ProductRecord))
+      .filter((item) => options.includeDeleted ? true : !isSoftDeletedProduct(item));
+  };
+
   const getProductById = async (productId: string): Promise<ProductRecord | null> => {
     const pRef = doc($db, "products", productId);
     const snap = await getDoc(pRef);
@@ -154,6 +174,13 @@ export function useProductsFirestore() {
       images,
       cover_image: coverImage,
     });
+    const searchableProduct = {
+      ...payload,
+      sku,
+      slug,
+      category_name: payload.category_name,
+      brand_name: payload.brand_name,
+    };
 
     batch.set(pRef, {
       sku,
@@ -184,6 +211,8 @@ export function useProductsFirestore() {
       sold_price: null,
       sold_channel: null,
       sold_ref: null,
+      search_text: buildProductSearchText(searchableProduct),
+      search_keywords: buildProductSearchKeywords(searchableProduct),
       is_deleted: false,
       deleted_at: null,
       created_at: serverTimestamp(),
@@ -257,6 +286,14 @@ export function useProductsFirestore() {
     const oldCost = typeof current.cost_price === "number" ? current.cost_price : 0;
     const newCost = Number(payload.cost_price);
     const costChanged = orderId !== null && soldPrice !== null && newCost !== oldCost;
+    const searchableProduct = {
+      ...current,
+      ...payload,
+      sku: current.sku,
+      slug,
+      category_name: payload.category_name,
+      brand_name: payload.brand_name,
+    };
 
     const batch = writeBatch($db);
     batch.update(pRef, {
@@ -278,6 +315,8 @@ export function useProductsFirestore() {
       free_gift_detail: payload.free_gift_detail ?? "",
       cover_image: coverImage,
       images,
+      search_text: buildProductSearchText(searchableProduct),
+      search_keywords: buildProductSearchKeywords(searchableProduct),
       updated_at: serverTimestamp(),
     });
 
@@ -408,6 +447,7 @@ export function useProductsFirestore() {
   return {
     getProductsPage: (input?: ProductsPageInput) => track(() => getProductsPage(input), "กำลังโหลดสินค้า..."),
     getProducts: (count?: number, options?: { includeDeleted?: boolean }) => track(() => getProducts(count, options), "กำลังโหลดสินค้า..."),
+    searchProductsByKeyword: (keyword: string, options?: { includeDeleted?: boolean }) => track(() => searchProductsByKeyword(keyword, options), "กำลังค้นหาสินค้า..."),
     getProductById: (productId: string) => track(() => getProductById(productId), "กำลังโหลดข้อมูลสินค้า..."),
     createProduct: (payload: ProductInput) => track(() => createProduct(payload), "กำลังบันทึกสินค้า..."),
     updateProduct: (payload: ProductInput) => track(() => updateProduct(payload), "กำลังอัปเดตสินค้า..."),

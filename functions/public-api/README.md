@@ -45,6 +45,7 @@ runtime `FIRESTORE_DATABASE_ID` value during deploy.
 ## Endpoints scaffolded
 
 - `GET /api/health`
+- `GET /api/search`
 - `GET /api/products`
 - `GET /api/products/:slug`
 - `GET /api/categories`

@@ -399,6 +399,16 @@
         { "fieldPath": "show", "order": "ASCENDING" },
         { "fieldPath": "is_deleted", "order": "ASCENDING" },
         { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "search_keywords", "arrayConfig": "CONTAINS" }
+      ]
+    },
+    {
+      "collectionGroup": "products",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "show", "order": "ASCENDING" },
+        { "fieldPath": "is_deleted", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" },
         { "fieldPath": "brand_id", "order": "ASCENDING" },
         { "fieldPath": "updated_at", "order": "DESCENDING" },
         { "fieldPath": "__name__", "order": "DESCENDING" }

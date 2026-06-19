@@ -10,6 +10,9 @@
         ],
         "backoffice-prod": [
           "ratchaburi-camera-prod"
+        ],
+        "docs": [
+          "ratchaburi-camera-docs"
         ]
       },
       "storage": {
@@ -21,5 +24,6 @@
         ]
       }
     }
-  }
+  },
+  "etags": {}
 }

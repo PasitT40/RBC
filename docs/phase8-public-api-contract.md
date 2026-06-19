@@ -207,6 +207,68 @@ This shape is derived from `category_brands` plus global `brands`.
 
 ## Endpoint contract
 
+## `GET /api/search`
+
+Returns active public-visible product cards matching a search query.
+
+### Query parameters
+
+- `q`
+  - required
+  - max length: `100`
+  - normalized case-insensitively
+- `limit`
+  - optional
+  - integer
+  - default: `10`
+  - max: `20`
+
+### Semantics
+
+- Search only products where `show == true`, `is_deleted == false`, and `status == ACTIVE`.
+- Search terms are matched against derived product search fields: `sku`, `name`, `slug`, `category_name`, and `brand_name`.
+- Matching is case-insensitive.
+- Matching is not limited to the beginning of the full product name. For example, `powershot` can match `Canon PowerShot G7X`.
+- Multi-word queries require every normalized query term to match after candidate lookup.
+- The response is not paginated; clients should use `limit` for autocomplete-style result counts.
+
+### Success response example
+
+```json
+{
+  "items": [
+    {
+      "id": "product_456",
+      "sku": "RBC-456",
+      "name": "Canon PowerShot G7X",
+      "slug": "canon-powershot-g7x",
+      "category": {
+        "id": "camera",
+        "name": "Camera",
+        "slug": "camera"
+      },
+      "brand": {
+        "id": "canon",
+        "name": "Canon",
+        "slug": "canon"
+      },
+      "sell_price": 39990,
+      "cover_image": "https://storage.googleapis.com/example/products/product_456/cover.webp",
+      "condition": 5,
+      "availability_status": "available",
+      "updated_at": "2026-04-06T14:00:00.000Z"
+    }
+  ]
+}
+```
+
+### Error cases
+
+- `400 Bad Request`
+  - missing or empty `q`
+  - invalid numeric query parameters
+  - `q` exceeds max length
+
 ## `GET /api/products`
 
 Returns a paginated list of public-visible products.
@@ -614,6 +676,7 @@ At minimum, expect indexes for patterns equivalent to:
 - `products: show, is_deleted, status, sell_price`
 - `products: category_id, show, is_deleted, status, sell_price`
 - `products: category_id, brand_id, show, is_deleted, status, sell_price`
+- `products: show, is_deleted, status, search_keywords CONTAINS`
 
 If query shapes change, update:
 

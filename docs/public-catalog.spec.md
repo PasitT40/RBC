@@ -284,13 +284,15 @@ Because inventory changes matter, the public catalog should prefer freshness ove
 ## Search strategy
 
 For launch:
-- simple filter-based browsing is enough
+- `/api/search` uses derived `products.search_keywords[]` and `products.search_text`
+- search is case-insensitive and can match any word in `sku`, `name`, `slug`, `category_name`, or `brand_name`
+- multi-word queries require every normalized query term to match after candidate lookup
 
 For later:
 - move full-text search to a dedicated search system
   examples: Algolia, Meilisearch, OpenSearch
 
-Do not force Firestore into acting like a full-text search engine.
+Do not extend Firestore search into advanced ranking, typo tolerance, synonyms, or language-aware stemming. Move those requirements to a dedicated search system.
 
 ## Index requirements
 
@@ -300,6 +302,7 @@ At minimum, production should expect indexes for public listing patterns such as
 - `products: category_id, brand_id, show, is_deleted, status, updated_at`
 - `products: category_id, show, is_deleted, status, sell_price`
 - `products: category_id, brand_id, show, is_deleted, status, sell_price`
+- `products: show, is_deleted, status, search_keywords CONTAINS`
 
 Exact composite index definitions may vary depending on the chosen sort/filter combinations.
 

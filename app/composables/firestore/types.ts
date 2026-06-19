@@ -48,6 +48,8 @@ export type ProductRecord = ProductInput & {
   sold_price?: number | null;
   sold_channel?: string | null;
   sold_ref?: string | null;
+  search_text?: string;
+  search_keywords?: string[];
   created_at?: unknown;
   updated_at?: unknown;
 };

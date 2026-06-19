@@ -5,6 +5,7 @@ import type { Firestore } from "firebase-admin/firestore";
 import { buildProductRouteContext, parseOptionalCondition, parseOptionalMoney, parsePositiveInt, resolveActiveBrandBySlug, resolveActiveCategoryBySlug, resolveStatusFilter } from "../lib/firestore-helpers.js";
 import { badRequest, getQueryParam, notFound } from "../lib/http.js";
 import { applyCursor, decodeCursor, encodeCursor } from "../lib/pagination.js";
+import { getProductSearchTerms, productMatchesSearchTerms, scoreProductSearchResult } from "../lib/product-search.js";
 import { isPublicVisibleProduct } from "../lib/public-visibility.js";
 import { serializeProductCard, serializeProductDetail } from "../lib/serializers.js";
 
@@ -142,25 +143,39 @@ export async function listProductsRoute(db: Firestore, req: Request): Promise<Pa
 export async function searchProductsRoute(db: Firestore, req: Request): Promise<{ items: ProductCard[] }> {
   const q = getQueryParam(req, "q", 100)?.trim() ?? "";
   if (!q) throw badRequest("q is required");
-  if (q.length < 1) throw badRequest("q must be at least 1 character");
 
+  const terms = getProductSearchTerms(q);
+  if (!terms.length) throw badRequest("q must include searchable text");
   const limit = parsePositiveInt(getQueryParam(req, "limit"), "limit", 10, 20);
-  const qEnd = q + "￿";
+  const candidateLimit = Math.min(Math.max(limit * 10, 50), 100);
 
   const snap = await db
     .collection("products")
     .where("show", "==", true)
     .where("is_deleted", "==", false)
     .where("status", "==", "ACTIVE")
-    .orderBy("name")
-    .startAt(q)
-    .endAt(qEnd)
-    .limit(limit)
+    .where("search_keywords", "array-contains-any", terms)
+    .limit(candidateLimit)
     .get();
 
-  const context = await buildProductRouteContext(db, snap.docs);
+  const docs = snap.docs
+    .filter((doc) => productMatchesSearchTerms(doc.data() ?? {}, terms))
+    .sort((left, right) => {
+      const scoreDelta = scoreProductSearchResult(right.data() ?? {}, terms) - scoreProductSearchResult(left.data() ?? {}, terms);
+      if (scoreDelta !== 0) return scoreDelta;
+
+      const leftName = String(left.get("name") ?? "");
+      const rightName = String(right.get("name") ?? "");
+      const nameDelta = leftName.localeCompare(rightName);
+      if (nameDelta !== 0) return nameDelta;
+
+      return left.id.localeCompare(right.id);
+    })
+    .slice(0, limit);
+
+  const context = await buildProductRouteContext(db, docs);
   return {
-    items: snap.docs.map((doc) => serializeProductCard(doc, context)),
+    items: docs.map((doc) => serializeProductCard(doc, context)),
   };
 }
 

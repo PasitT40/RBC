@@ -148,6 +148,8 @@ Semantics:
 - sold_price
 - sold_channel
 - sold_ref
+- search_text
+- search_keywords[]
 - created_at
 - updated_at
 
@@ -166,6 +168,7 @@ Semantics:
 - SEO fields are optional but recommended for production public pages
 - if `seo_image` is absent, public pages may fall back to `cover_image`
 - if `show = true`, the referenced `category_brands/{categoryId__brandId}` mapping must exist and remain active
+- `search_text` and `search_keywords[]` are derived from public search fields (`sku`, `name`, `slug`, `category_name`, `brand_name`) for case-insensitive product search
 
 ### counters
 `counters/products`

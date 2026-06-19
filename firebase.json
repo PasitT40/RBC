@@ -51,6 +51,15 @@
       ]
     },
     {
+      "target": "docs",
+      "public": "docs-client/.vitepress/dist",
+      "ignore": [
+        "firebase.json",
+        "**/.*",
+        "**/node_modules/**"
+      ]
+    },
+    {
       "target": "backoffice-prod",
       "public": ".output/public",
       "ignore": [
