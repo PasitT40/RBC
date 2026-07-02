@@ -117,9 +117,24 @@ export function useProductsFirestore() {
     return page.items;
   };
 
+  const getAllProducts = async (options: { includeDeleted?: boolean } = {}): Promise<ProductRecord[]> => {
+    const pageSize = 200;
+    let cursor: PageCursor | undefined;
+    const all: ProductRecord[] = [];
+
+    while (true) {
+      const page = await getProductsPage({ pageSize, includeDeleted: options.includeDeleted, cursor });
+      all.push(...page.items);
+      if (!page.hasMore || !page.nextCursor) break;
+      cursor = page.nextCursor;
+    }
+
+    return all;
+  };
+
   const searchProductsByKeyword = async (keyword: string, options: { includeDeleted?: boolean } = {}): Promise<ProductRecord[]> => {
     const normalized = normalizeProductSearchText(keyword);
-    if (!normalized) return getProducts(50, options);
+    if (!normalized) return getAllProducts(options);
 
     const firstWord = normalized.split(" ")[0];
     const q = query(
@@ -447,6 +462,7 @@ export function useProductsFirestore() {
   return {
     getProductsPage: (input?: ProductsPageInput) => track(() => getProductsPage(input), "กำลังโหลดสินค้า..."),
     getProducts: (count?: number, options?: { includeDeleted?: boolean }) => track(() => getProducts(count, options), "กำลังโหลดสินค้า..."),
+    getAllProducts: (options?: { includeDeleted?: boolean }) => track(() => getAllProducts(options), "กำลังโหลดสินค้า..."),
     searchProductsByKeyword: (keyword: string, options?: { includeDeleted?: boolean }) => track(() => searchProductsByKeyword(keyword, options), "กำลังค้นหาสินค้า..."),
     getProductById: (productId: string) => track(() => getProductById(productId), "กำลังโหลดข้อมูลสินค้า..."),
     createProduct: (payload: ProductInput) => track(() => createProduct(payload), "กำลังบันทึกสินค้า..."),

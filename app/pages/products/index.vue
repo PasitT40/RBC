@@ -28,7 +28,7 @@ type ProductRow = {
 const isProductRow = (value: Record<string, any>): value is ProductRow =>
   typeof value.id === "string";
 
-const { getProducts, searchProductsByKeyword, toggleShow, deleteProduct, setReserved, setActive } = useProductsFirestore();
+const { getAllProducts, searchProductsByKeyword, toggleShow, deleteProduct, setReserved, setActive } = useProductsFirestore();
 const { confirmSale, undoSale } = useOrdersFirestore();
 const appToast = useAppToast();
 
@@ -75,7 +75,7 @@ const statusMetaMap: Record<ProductStatus, { label: string; color: string; rank:
 const loadProducts = async () => {
   loading.value = true;
   try {
-    const result = await getProducts(50, { includeDeleted: true });
+    const result = await getAllProducts({ includeDeleted: true });
     products.value = result.filter(isProductRow);
   } catch (error) {
     console.error("โหลดสินค้าไม่สำเร็จ", error);
