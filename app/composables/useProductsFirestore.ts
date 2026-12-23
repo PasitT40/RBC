@@ -305,7 +305,7 @@ export function useProductsFirestore() {
 
     const removedUrls = await withUploadRollback(async (uploadedUrls) => {
       const { uploadedCoverImage, uploadedImages } = await uploadProductFiles(payload, `products/${pRef.id}`, uploadedUrls);
-      const hasExplicitImages = payload.images !== undefined || payload.image_files !== undefined;
+      const hasExplicitImages = payload.image_order !== undefined || payload.images !== undefined || payload.image_files !== undefined;
       const newCost = Number(payload.cost_price);
 
       // The callback may run again after a conflict: it only reads, computes and writes through `tx`.
@@ -322,10 +322,14 @@ export function useProductsFirestore() {
         const orderSnap = orderRef && productCostChanged ? await tx.get(orderRef) : null;
         const order = orderSnap?.exists() ? orderSnap.data() as Partial<OrderRecord> : null;
 
-        const images = hasExplicitImages
-          ? sanitizeProductImageUrls([...(payload.images ?? []), ...uploadedImages])
-          : sanitizeProductImageUrls(Array.isArray(current.images) ? current.images : []);
-        const coverImage = String(uploadedImages[0]
+        const newUrls = [...uploadedImages];
+        const images = payload.image_order
+          ? sanitizeProductImageUrls(payload.image_order.map((url) => url ?? newUrls.shift() ?? ""))
+          : hasExplicitImages
+            ? sanitizeProductImageUrls([...(payload.images ?? []), ...uploadedImages])
+            : sanitizeProductImageUrls(Array.isArray(current.images) ? current.images : []);
+        // With an explicit order the first image is the cover, whether new or already stored.
+        const coverImage = String((payload.image_order ? images[0] ?? "" : uploadedImages[0])
           ?? payload.cover_image
           ?? uploadedCoverImage
           ?? images[0]

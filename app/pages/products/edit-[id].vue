@@ -10,7 +10,6 @@ import type { ProductRecord } from "../../composables/firestore/types";
 import StatusBadge from "~/components/products/StatusBadge.vue";
 import PostTextDialog from "~/components/products/PostTextDialog.vue";
 import { isInStock } from "~/utils/productState";
-import { useConfirmPrompt } from "~/composables/useConfirmPrompt";
 import { getProductStatus, isSoftDeletedProduct } from "../../composables/firestore/products";
 import { isValidProductSlug, normalizeProductSlug, sanitizeProductImageUrls } from "../../composables/firestore/publication";
 
@@ -37,11 +36,8 @@ type ProductEditFormValues = {
   image_files: File[];
 };
 
-type ImageEntry =
-  | { kind: "existing"; url: string }
-  | { kind: "file"; file: File };
-
-const MAX_DETAIL_IMAGES = 10;
+/** URL = รูปที่บันทึกไว้แล้ว, File = รูปที่เพิ่งเลือก */
+type ImageEntry = string | File;
 
 const route = useRoute();
 const router = useRouter();
@@ -62,7 +58,8 @@ const seoPanelOpen = ref(false);
 const categories = ref<Record<string, any>[]>([]);
 const brandMappings = ref<Record<string, any>[]>([]);
 const product = ref<ProductRecord | null>(null);
-const imageEntries = ref<ImageEntry[]>([]);
+const imageEntries = shallowRef<ImageEntry[]>([]);
+const savedImages = shallowRef<string[]>([]);
 const isHydrating = ref(false);
 const derivedCoverImageUrl = ref("");
 
@@ -161,12 +158,6 @@ const brandOptions = computed<SelectOption[]>(() =>
   }))
 );
 
-const existingPreviewUrls = computed(() =>
-  imageEntries.value
-    .filter((entry): entry is Extract<ImageEntry, { kind: "existing" }> => entry.kind === "existing")
-    .map((entry) => entry.url)
-);
-
 // ชื่อไม่เปลี่ยน ลิงก์ต้องไม่เปลี่ยน ทั้งลิงก์ที่เคยแชร์ไว้และลิงก์ที่เติม SKU ตอนกู้คืนจะได้ใช้ต่อได้
 const slugPreview = computed(() => {
   const nextSlug = normalizeProductSlug(values.name ?? "");
@@ -185,15 +176,6 @@ const unreadableCondition = computed(() => {
 const displayStatus = computed(() =>
   product.value && isSoftDeletedProduct(product.value) ? "DELETED" : getProductStatus(product.value)
 );
-
-const syncImageFilesField = () => {
-  setFieldValue(
-    "image_files",
-    imageEntries.value
-      .filter((entry): entry is Extract<ImageEntry, { kind: "file" }> => entry.kind === "file")
-      .map((entry) => entry.file)
-  );
-};
 
 const loadCategories = async () => {
   categories.value = await getCategories({ isActive: true });
@@ -243,28 +225,10 @@ const refreshTaxonomy = async () => {
 
 const applyExistingImages = (images: string[]) => {
   // ไม่ตัดจำนวน: รูปที่ไม่อยู่ในรายการนี้จะถูกลบไฟล์ทิ้งตอนบันทึก
-  imageEntries.value = images.map((url) => ({ kind: "existing", url }));
-  syncImageFilesField();
+  savedImages.value = images;
+  imageEntries.value = images;
 };
-
-const onDetailSelected = (files: File | File[] | null) => {
-  const nextFiles = (Array.isArray(files) ? files : files ? [files] : []).slice(0, MAX_DETAIL_IMAGES);
-  imageEntries.value = nextFiles.map((file) => ({
-    kind: "file",
-    file,
-  }));
-  syncImageFilesField();
-};
-
-const reorderExistingImages = (urls: string[]) => {
-  imageEntries.value = urls.map((url) => ({ kind: "existing", url }));
-  syncImageFilesField();
-};
-
-const removeDetailImage = (index: number) => {
-  imageEntries.value = imageEntries.value.filter((_, itemIndex) => itemIndex !== index);
-  syncImageFilesField();
-};
+const onImagesChanged = (images: ImageEntry[]) => { imageEntries.value = images; };
 
 const revokeDerivedCoverImageUrl = () => {
   if (derivedCoverImageUrl.value.startsWith("blob:")) {
@@ -277,7 +241,7 @@ const takeSnapshot = () =>
   snapshotForm({
     values: { ...values, image_files: [] },
     // ลำดับและการลบรูปเดิมอยู่นอกฟอร์ม ต้องเทียบแยก
-    images: imageEntries.value.map((entry) => (entry.kind === "existing" ? entry.url : entry.file)),
+    images: imageEntries.value,
   });
 
 const isDirty = computed(() => !isSaved.value && savedSnapshot.value !== null && takeSnapshot() !== savedSnapshot.value);
@@ -292,9 +256,6 @@ const copyLink = computed(() => ({ path: "/products/create", query: { copyFrom: 
 const openPostText = () => {
   if (product.value) postDialog.value?.open(product.value);
 };
-
-const { isOpen: replaceDialogOpen, ask: askReplaceImages, settle: settleReplaceImages } = useConfirmPrompt();
-const confirmReplaceImages = async () => (imageEntries.value.length ? askReplaceImages() : true);
 
 const goBack = () => {
   router.push(listUrl.value);
@@ -326,9 +287,9 @@ watch(
     revokeDerivedCoverImageUrl();
     const firstEntry = entries[0];
     if (!firstEntry) return;
-    derivedCoverImageUrl.value = firstEntry.kind === "existing" ? firstEntry.url : URL.createObjectURL(firstEntry.file);
+    derivedCoverImageUrl.value = typeof firstEntry === "string" ? firstEntry : URL.createObjectURL(firstEntry);
   },
-  { deep: true, immediate: true }
+  { immediate: true }
 );
 
 const hydrateForm = async () => {
@@ -411,12 +372,6 @@ const submit = handleSubmit(async (formValues) => {
   loading.value = true;
 
   try {
-    const existingImages = imageEntries.value
-      .filter((entry): entry is Extract<ImageEntry, { kind: "existing" }> => entry.kind === "existing")
-      .map((entry) => entry.url);
-    const imageFiles = imageEntries.value
-      .filter((entry): entry is Extract<ImageEntry, { kind: "file" }> => entry.kind === "file")
-      .map((entry) => entry.file);
     const nextSlug = slugPreview.value;
 
     await updateProduct({
@@ -437,8 +392,8 @@ const submit = handleSubmit(async (formValues) => {
       shutter: formValues.shutter || null,
       defect_detail: formValues.defect_detail?.trim() ?? "",
       free_gift_detail: formValues.free_gift_detail?.trim() ?? "",
-      images: existingImages,
-      image_files: imageFiles,
+      image_order: imageEntries.value.map((entry) => (typeof entry === "string" ? entry : null)),
+      image_files: imageEntries.value.filter((entry): entry is File => typeof entry !== "string"),
     });
 
     isSaved.value = true;
@@ -481,7 +436,6 @@ onBeforeUnmount(() => {
       :save-loading="loading"
       :load-error="loadError"
       :page-loading="pageLoading"
-      :confirm-replace-images="confirmReplaceImages"
       :category-options="categoryOptions"
       :brand-options="brandOptions"
       :brand-loading="brandLoading"
@@ -492,14 +446,12 @@ onBeforeUnmount(() => {
       :image-count="imageEntries.length"
       :cost-price="parsePriceInput(values.cost_price)"
       :sell-price="parsePriceInput(values.sell_price)"
-      :preview-urls="existingPreviewUrls"
+      :preview-urls="savedImages"
       @cancel="goBack"
       @submit="submit()"
       @retry-load="hydrateForm"
       @refresh-taxonomy="refreshTaxonomy"
-      @select-images="onDetailSelected"
-      @reorder-previews="reorderExistingImages"
-      @remove-preview="removeDetailImage"
+      @update-images="onImagesChanged"
     >
       <template #notices>
         <UiNotice v-if="unreadableCondition" tone="warn">
@@ -526,14 +478,6 @@ onBeforeUnmount(() => {
       cancel-label="อยู่หน้านี้ต่อ"
       @confirm="settleLeave(true)"
       @cancel="settleLeave(false)"
-    />
-    <ConfirmDialog
-      :model-value="replaceDialogOpen"
-      title="แทนที่รูปเดิม?"
-      :text="`รูปเดิมทั้งหมด ${imageEntries.length} รูปจะถูกแทนที่ด้วยรูปใหม่`"
-      confirm-label="แทนที่รูป"
-      @confirm="settleReplaceImages(true)"
-      @cancel="settleReplaceImages(false)"
     />
   </div>
 </template>

@@ -47,16 +47,14 @@ const props = defineProps<{
   imageCount: number;
   imageHint?: string;
   previewUrls?: string[];
-  confirmReplaceImages?: () => Promise<boolean>;
   costPrice?: number;
   sellPrice?: number;
 }>();
 
 const emit = defineEmits<{
   (e: "cancel" | "submit" | "retry-load" | "refresh-taxonomy"): void;
-  (e: "select-images", value: File | File[] | null): void;
-  (e: "reorder-previews", value: string[]): void;
-  (e: "remove-preview", index: number): void;
+  /** รูปทั้งหมดตามลำดับ: URL = รูปเดิม, File = รูปที่เพิ่งเลือก */
+  (e: "update-images", value: (string | File)[]): void;
 }>();
 
 const seoPanelOpen = defineModel<boolean>("seoPanelOpen", { default: false });
@@ -173,10 +171,7 @@ defineExpose({ showErrors });
                 hint="รูปแรกเป็นรูปปก · ไฟล์ละไม่เกิน 10 MB · ระบบย่อเป็น 1200 x 1200 px ให้อัตโนมัติ"
                 :constraint="{ width: 1200, height: 1200, maxSizeKB: 300, label: '1200 x 1200 px' }"
                 :preview-urls="previewUrls"
-                :confirm-replace="confirmReplaceImages"
-                @update:model-value="emit('select-images', $event)"
-                @reorder-previews="emit('reorder-previews', $event)"
-                @remove-preview="emit('remove-preview', $event)"
+                @update:images="emit('update-images', $event)"
               />
               <div v-if="imageHint && !imageCount" class="field-warning" role="status"><v-icon icon="mdi-image-plus" size="16" /><span>{{ imageHint }}</span></div>
             </div>

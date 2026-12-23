@@ -33,6 +33,8 @@ export type ProductInput = {
   images?: string[];
   cover_file?: File | null;
   image_files?: File[];
+  /** ลำดับรูปตอนแก้ไข: URL ของรูปเดิม หรือ null = ไฟล์ถัดไปใน image_files ไม่ถูกเก็บลงฐานข้อมูล */
+  image_order?: (string | null)[];
   show?: boolean;
   status?: ProductStatus;
 };

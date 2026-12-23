@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useId, watch } from "vue"
+import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from "vue"
 import { useField } from "vee-validate"
 import type { ImageConstraint } from "~/composables/useImageUpload"
 import { useImageUpload } from "~/composables/useImageUpload"
 import FieldLabel from "./FieldLabel.vue"
+import ConfirmDialog from "~/components/ConfirmDialog.vue"
 
 defineOptions({ inheritAttrs: false })
 
@@ -24,8 +25,6 @@ interface Props {
   sortable?: boolean
   removable?: boolean
   constraint?: ImageConstraint
-  /** ถูกเรียกก่อนแทนที่รูปเดิม คืนค่า false เพื่อยกเลิก */
-  confirmReplace?: () => Promise<boolean>
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -41,24 +40,18 @@ const props = withDefaults(defineProps<Props>(), {
   sortable: false,
   removable: false,
   constraint: undefined,
-  confirmReplace: undefined,
 })
 
-const emit = defineEmits<{
-  (e: "update:model-value", value: File | File[] | null): void
-  (e: "reorder-previews", value: string[]): void
-  (e: "remove-preview", index: number): void
-}>()
+/** รูปที่บันทึกไว้แล้วเป็น URL ส่วนรูปที่เพิ่งเลือกเป็น File ตามลำดับที่เห็น */
+const emit = defineEmits<{ (e: "update:images", value: (string | File)[]): void }>()
 
 const appToast = useAppToast()
 const { errorMessage, handleChange, setErrors } = useField(() => props.name)
 
 const { processImage, toProcessedFile } = useImageUpload()
 
-const selectedFiles = ref<File[]>([])
-const processedFiles = ref<File[]>([])
-const previews = ref<string[]>([])
-const existingPreviews = ref<string[]>([])
+type ImageItem = { src: string; file: File | null }
+const items = shallowRef<ImageItem[]>([])
 const fieldId = useId()
 const zoneEl = ref<HTMLElement | null>(null)
 const previewDialog = ref(false)
@@ -81,14 +74,6 @@ const normalizedExistingPreviews = computed(() => {
   return urls.filter(Boolean)
 })
 
-const displayItems = computed(() => {
-  if (previews.value.length) {
-    return previews.value.map((src) => ({ src, source: "selected" as const }))
-  }
-
-  return existingPreviews.value.map((src) => ({ src, source: "existing" as const }))
-})
-
 const shownError = computed(() => errorMessage.value || constraintError.value || "")
 const hintText = computed(() => {
   if (props.hint) return props.hint
@@ -96,7 +81,7 @@ const hintText = computed(() => {
   return props.constraint ? `${size} · ระบบย่อเป็น ${props.constraint.label} ให้อัตโนมัติ` : size
 })
 
-const activePreviewItem = computed(() => displayItems.value[activePreviewIndex.value] ?? null)
+const activePreviewItem = computed(() => items.value[activePreviewIndex.value] ?? null)
 
 function formatBytes(bytes: number) {
   if (bytes >= 1000 * 1000) return `${(bytes / (1000 * 1000)).toFixed(1)} MB`
@@ -104,28 +89,25 @@ function formatBytes(bytes: number) {
   return `${bytes} B`
 }
 
+const revoke = (item: ImageItem) => {
+  if (item.file) URL.revokeObjectURL(item.src)
+}
+
 watch(
   normalizedExistingPreviews,
-  (urls) => {
-    existingPreviews.value = [...urls]
+  (urls, previous) => {
+    if (previous && urls.join("\n") === previous.join("\n")) return
+    items.value.forEach(revoke)
+    items.value = urls.map((src) => ({ src, file: null }))
   },
   { immediate: true }
 )
 
-function revokePreviews() {
-  previews.value.forEach((src) => URL.revokeObjectURL(src))
-}
-
-function emitSelectedFiles() {
-  if (props.constraint) {
-    const nextValue = props.multiple ? [...processedFiles.value] : (processedFiles.value[0] ?? null)
-    handleChange(nextValue)
-    emit("update:model-value", nextValue)
-  } else {
-    const nextValue = props.multiple ? [...selectedFiles.value] : (selectedFiles.value[0] ?? null)
-    handleChange(nextValue)
-    emit("update:model-value", nextValue)
-  }
+function setItems(next: ImageItem[]) {
+  items.value = next
+  const files = next.flatMap((item) => (item.file ? [item.file] : []))
+  handleChange(props.multiple ? files : (files[0] ?? null))
+  emit("update:images", next.map((item) => item.file ?? item.src))
 }
 
 const getImageDimensions = (file: File): Promise<{ width: number; height: number }> =>
@@ -160,7 +142,7 @@ function resetNativeInput() {
 
 async function handleFiles(files: File | File[] | FileList | null) {
   const fileArray = Array.isArray(files)
-    ? files
+    ? [...files]
     : files instanceof FileList
       ? Array.from(files)
       : files instanceof File
@@ -170,13 +152,16 @@ async function handleFiles(files: File | File[] | FileList | null) {
   if (!fileArray.length || processingCount.value > 0) return
 
   try {
-    if (fileArray.length > props.maxFiles) {
-      appToast.error(`เลือกได้สูงสุด ${props.maxFiles} ไฟล์`)
+    // หลายรูป = ต่อท้ายของเดิม ส่วนช่องรูปเดียว = เปลี่ยนรูป
+    const room = props.multiple ? props.maxFiles - items.value.length : 1
+    if (room <= 0) {
+      appToast.error(`ใส่รูปครบ ${props.maxFiles} รูปแล้ว ลบบางรูปก่อนเพิ่มรูปใหม่`)
       return
     }
-
-    // ถามก่อนแตะข้อมูลเดิม ถ้าผู้ใช้ยกเลิก ทุกอย่างต้องอยู่เหมือนเดิม
-    if (props.confirmReplace && !(await props.confirmReplace())) return
+    if (fileArray.length > room) {
+      appToast.warning(`ใส่ได้สูงสุด ${props.maxFiles} รูป จึงเพิ่มให้เฉพาะ ${room} รูปแรกที่เลือก`)
+      fileArray.length = room
+    }
 
     await processFiles(fileArray)
   } finally {
@@ -188,10 +173,8 @@ async function processFiles(fileArray: File[]) {
   constraintWarning.value = undefined
   constraintError.value = undefined
 
-  // เก็บผลไว้ก่อน แล้วค่อยแทนที่ของเดิมเมื่อประมวลผลสำเร็จ
-  const nextSelected: File[] = []
-  const nextProcessed: File[] = []
-  const nextPreviews: string[] = []
+  // เก็บผลไว้ก่อน แล้วค่อยใส่เมื่อประมวลผลสำเร็จทุกรูป
+  const added: ImageItem[] = []
 
   if (props.constraint) processingCount.value++
 
@@ -207,7 +190,7 @@ async function processFiles(fileArray: File[]) {
         // Process via constraint — resize, crop, convert
         const result = await processImage(file, props.constraint)
         if (!result.ok || !result.blob) {
-          nextPreviews.forEach((src) => URL.revokeObjectURL(src))
+          added.forEach(revoke)
           constraintError.value = result.error ?? "ประมวลผลรูปภาพไม่สำเร็จ"
           setErrors(constraintError.value)
           return
@@ -215,9 +198,7 @@ async function processFiles(fileArray: File[]) {
         if (result.warning) {
           constraintWarning.value = result.warning
         }
-        nextSelected.push(file)
-        nextProcessed.push(toProcessedFile(file, result.blob))
-        nextPreviews.push(URL.createObjectURL(result.blob))
+        added.push({ src: URL.createObjectURL(result.blob), file: toProcessedFile(file, result.blob) })
         continue
       }
 
@@ -234,17 +215,12 @@ async function processFiles(fileArray: File[]) {
           continue
         }
       }
-      nextSelected.push(file)
-      nextPreviews.push(URL.createObjectURL(file))
+      added.push({ src: URL.createObjectURL(file), file })
     }
 
-    if (!nextSelected.length) return
-
-    revokePreviews()
-    selectedFiles.value = nextSelected
-    processedFiles.value = nextProcessed
-    previews.value = nextPreviews
-    emitSelectedFiles()
+    if (!added.length) return
+    if (!props.multiple) items.value.forEach(revoke)
+    setItems(props.multiple ? [...items.value, ...added] : added)
   } finally {
     if (props.constraint) processingCount.value--
   }
@@ -276,7 +252,7 @@ function closePreview() {
 }
 
 function onPreviewDragStart(index: number) {
-  if (!props.sortable || displayItems.value.length <= 1) return
+  if (!props.sortable || items.value.length <= 1) return
   dragIndex.value = index
 }
 
@@ -287,18 +263,8 @@ function moveItem<T>(items: T[], from: number, to: number): T[] {
 }
 
 function movePreview(from: number, to: number) {
-  if (!props.sortable || from === to || to < 0 || to >= displayItems.value.length) return
-
-  if (previews.value.length) {
-    selectedFiles.value = moveItem(selectedFiles.value, from, to)
-    processedFiles.value = moveItem(processedFiles.value, from, to)
-    previews.value = moveItem(previews.value, from, to)
-    emitSelectedFiles()
-    return
-  }
-
-  existingPreviews.value = moveItem(existingPreviews.value, from, to)
-  emit("reorder-previews", [...existingPreviews.value])
+  if (!props.sortable || from === to || to < 0 || to >= items.value.length) return
+  setItems(moveItem(items.value, from, to))
 }
 
 function onPreviewDrop(index: number) {
@@ -308,24 +274,19 @@ function onPreviewDrop(index: number) {
 }
 
 function removePreview(index: number) {
-  if (previews.value.length) {
-    const [removedPreview] = previews.value.splice(index, 1)
-    selectedFiles.value.splice(index, 1)
-    if (processedFiles.value.length > index) {
-      processedFiles.value.splice(index, 1)
-    }
-    if (removedPreview) URL.revokeObjectURL(removedPreview)
-    emitSelectedFiles()
-    return
-  }
-
-  existingPreviews.value = existingPreviews.value.filter((_, itemIndex) => itemIndex !== index)
-  emit("remove-preview", index)
+  const removed = items.value[index]
+  if (removed) revoke(removed)
+  setItems(items.value.filter((_, itemIndex) => itemIndex !== index))
 }
 
-onBeforeUnmount(() => {
-  revokePreviews()
-})
+const clearDialogOpen = ref(false)
+function clearAll() {
+  clearDialogOpen.value = false
+  items.value.forEach(revoke)
+  setItems([])
+}
+
+onBeforeUnmount(() => items.value.forEach(revoke))
 </script>
 
 <template>
@@ -340,7 +301,7 @@ onBeforeUnmount(() => {
       </div>
       <span class="rbc-btn upzone__button" aria-hidden="true">
         <template v-if="processingCount > 0"><span class="rbc-spin" />กำลังประมวลผลรูปภาพ...</template>
-        <template v-else><v-icon icon="mdi-plus" size="17" />เลือกรูป</template>
+        <template v-else><v-icon icon="mdi-plus" size="17" />{{ multiple && items.length ? "เพิ่มรูป" : "เลือกรูป" }}</template>
       </span>
       <!-- ช่องเลือกไฟล์จริงโปร่งใสคลุมทั้งกล่อง กดตรงไหนก็เลือกรูปได้ -->
       <input
@@ -361,12 +322,12 @@ onBeforeUnmount(() => {
     <div v-if="shownError" :id="`${fieldId}-error`" class="rbc-errmsg" role="alert"><v-icon icon="mdi-alert-circle-outline" size="16" /><span>{{ shownError }}</span></div>
     <div v-else-if="constraintWarning && processingCount === 0" class="image-warning" role="status"><v-icon icon="mdi-alert-outline" size="16" /><span>{{ constraintWarning }}</span></div>
 
-    <div v-if="displayItems.length" :class="['imgs', processingCount > 0 && 'imgs--busy']">
+    <div v-if="items.length" :class="['imgs', processingCount > 0 && 'imgs--busy']">
       <div
-        v-for="(item, i) in displayItems"
-        :key="`${item.source}-${item.src}-${i}`"
+        v-for="(item, i) in items"
+        :key="item.src"
         :class="['imgc', dragIndex === i && 'imgc--dragging']"
-        :draggable="sortable && displayItems.length > 1"
+        :draggable="sortable && items.length > 1"
         @dragstart="onPreviewDragStart(i)"
         @dragend="dragIndex = null"
         @dragover.prevent.stop
@@ -379,11 +340,21 @@ onBeforeUnmount(() => {
         <div v-if="sortable" class="imgc__order">
           <button type="button" :disabled="i === 0" :aria-label="`เลื่อนรูปที่ ${i + 1} ไปก่อนหน้า`" @click="movePreview(i, i - 1)"><v-icon icon="mdi-chevron-left" size="18" /></button>
           <span :class="['rbc-num', i === 0 && 'imgc__cover']">{{ i === 0 ? "รูปปก" : i + 1 }}</span>
-          <button type="button" :disabled="i === displayItems.length - 1" :aria-label="`เลื่อนรูปที่ ${i + 1} ไปถัดไป`" @click="movePreview(i, i + 1)"><v-icon icon="mdi-chevron-right" size="18" /></button>
+          <button type="button" :disabled="i === items.length - 1" :aria-label="`เลื่อนรูปที่ ${i + 1} ไปถัดไป`" @click="movePreview(i, i + 1)"><v-icon icon="mdi-chevron-right" size="18" /></button>
         </div>
       </div>
     </div>
 
+    <button v-if="multiple && removable && items.length > 1" type="button" class="rbc-link imgs__clear" :disabled="processingCount > 0" @click="clearDialogOpen = true">ลบรูปทั้งหมด</button>
+
+    <ConfirmDialog
+      :model-value="clearDialogOpen"
+      title="ลบรูปทั้งหมด?"
+      :text="`รูปทั้ง ${items.length} รูปจะถูกเอาออก รูปที่เคยบันทึกไว้จะหายจริงเมื่อกดบันทึก`"
+      confirm-label="ลบรูปทั้งหมด"
+      @confirm="clearAll"
+      @cancel="clearDialogOpen = false"
+    />
     <UiDialog :model-value="previewDialog" title="ดูรูปภาพ" :width="860" @close="closePreview">
       <div class="image-stage"><img v-if="activePreviewItem" :src="activePreviewItem.src" alt="รูปภาพที่เลือก"></div>
     </UiDialog>
@@ -408,6 +379,7 @@ onBeforeUnmount(() => {
 .upzone__input:disabled { cursor: progress; }
 .image-warning { display: flex; gap: 6px; font-size: 12.5px; line-height: 1.5; color: var(--rbc-warn-text); }
 .imgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; margin-top: 6px; }
+.imgs__clear { justify-self: start; margin-top: 4px; }
 .imgs--busy { opacity: .5; pointer-events: none; }
 .imgc { position: relative; min-width: 0; }
 .imgc[draggable="true"] { cursor: grab; }

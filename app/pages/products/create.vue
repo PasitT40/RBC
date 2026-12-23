@@ -240,10 +240,7 @@ const syncDetailFiles = (files: File[]) => {
   setFieldValue("image_files", files);
 };
 
-const onDetailSelected = (files: File | File[] | null) => {
-  const nextFiles = Array.isArray(files) ? files.slice(0, MAX_DETAIL_IMAGES) : files ? [files] : [];
-  syncDetailFiles(nextFiles);
-};
+const onImagesChanged = (images: (string | File)[]) => syncDetailFiles(normalizeFiles(images));
 
 watch(
   () => values.image_files,
@@ -495,7 +492,7 @@ onBeforeUnmount(() => {
       @cancel="goBack"
       @submit="submit()"
       @refresh-taxonomy="refreshTaxonomy"
-      @select-images="onDetailSelected"
+      @update-images="onImagesChanged"
     >
       <template #notices>
         <UiNotice v-if="draft.found.value" tone="info" icon="mdi-content-save-outline">
