@@ -566,6 +566,11 @@ export function useCategoriesFirestore() {
             order: requestedMappingOrder
               ?? (currentOrder > 0 ? currentOrder : await getNextCollectionOrder("category_brands", scope)),
             created_at: existingTarget?.data().created_at || serverTimestamp(),
+            // Without an explicit choice, keep the state of the mapping being edited or moved:
+            // an ordinary edit must not switch on a brand that is off in this category only.
+            is_active: typeof data.is_active === "boolean"
+              ? nextIsActive
+              : ((existingTarget ?? replaced)?.data().is_active ?? nextIsActive),
           },
         };
       }
@@ -596,7 +601,6 @@ export function useCategoriesFirestore() {
           brand_id: id,
           brand_name: nextName,
           brand_image_url: nextImageUrl,
-          is_active: nextIsActive,
           updated_at: serverTimestamp(),
         }, { merge: true });
       }
