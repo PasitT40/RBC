@@ -61,8 +61,11 @@ export function useProductFilters() {
     };
   });
 
+  // คำค้นที่หน้านี้เขียนลง URL เอง ผู้ใช้อาจพิมพ์ต่อไปแล้วตอนที่ URL เปลี่ยนเสร็จ
+  let writtenSearch: string | null = null;
   const replaceQuery = (patch: Record<string, string | undefined>) => {
-    const query = { ...route.query, ...patch };
+    const query: Record<string, any> = { ...route.query, q: search.value.trim(), ...patch };
+    writtenSearch = query.q ?? "";
     for (const key of Object.keys(query)) if (!query[key]) delete query[key];
     return router.replace({ query });
   };
@@ -107,12 +110,17 @@ export function useProductFilters() {
   let timer: ReturnType<typeof setTimeout> | undefined;
   watch(search, (text) => {
     clearTimeout(timer);
-    if (!isReady.value || text.trim() === String(route.query.q ?? "")) return;
-    timer = setTimeout(() => { void replaceQuery({ q: text.trim() }); }, 300);
+    if (!isReady.value) return;
+    timer = setTimeout(() => { if (text.trim() !== String(route.query.q ?? "")) void replaceQuery({}); }, 300);
   });
-  watch(() => route.query.q, (q) => {
-    if (isReady.value && String(q ?? "") !== search.value.trim()) search.value = String(q ?? "");
+  watch(() => route.query.q, (value) => {
+    const q = String(value ?? "");
+    const isOwnWrite = q === writtenSearch;
+    writtenSearch = null;
+    if (isReady.value && !isOwnWrite && q !== search.value.trim()) search.value = q;
   });
+  // เขียน URL ระหว่างกำลังไปหน้าอื่น จะยกเลิกการเปลี่ยนหน้านั้น
+  onBeforeRouteLeave(() => clearTimeout(timer));
 
   onMounted(() => {
     preference.value = readPreference();

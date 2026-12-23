@@ -12,7 +12,8 @@ const anchor = shallowRef<HTMLElement>();
 watch(() => props.target, (target) => { if (target) anchor.value = target; }, { flush: "sync", immediate: true });
 
 const FOCUSABLE = "button:not([disabled]), a[href], select, input";
-const items = () => [...(panel.value?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
+// รายการที่มีเฉพาะบนมือถือยังอยู่ใน DOM แต่โฟกัสไม่ได้
+const items = () => [...(panel.value?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((item) => item.getClientRects().length > 0);
 
 const close = () => {
   // คืนโฟกัสก่อนปิด กล่องที่เปิดต่อจากเมนูจะได้รู้ว่าต้องคืนโฟกัสให้ปุ่มไหน

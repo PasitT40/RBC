@@ -63,6 +63,10 @@ const validate = () => {
   return !errors.price && !errors.date && !errors.channel;
 };
 
+// แก้ช่องไหนแล้ว ข้อผิดพลาดเดิมของช่องนั้นต้องหาย ไม่อย่างนั้นจะบังคำเตือนราคาต่ำกว่าทุน
+watch(() => form.price, () => { errors.price = ""; });
+watch(() => form.date, () => { errors.date = ""; });
+
 const panel = ref<HTMLElement | null>(null);
 // พิมพ์ราคาใหม่ทับราคาตั้งได้เลย ไม่ต้องลบก่อน
 const selectPrice = (event: FocusEvent) => (event.target as HTMLInputElement).select();

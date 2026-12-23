@@ -268,7 +268,9 @@ watch(() => values.show, () => {
 
 /* ---------- ร่างอัตโนมัติ (เฉพาะข้อความ และไม่ใช้กับหน้าคัดลอก) ---------- */
 const draft = useProductDraft();
-const isCopy = computed(() => typeof route.query.copyFrom === "string" && route.query.copyFrom !== "");
+// HTML ที่ generate ไว้ไม่รู้ query จึงรอ mount ก่อน
+const isMounted = ref(false);
+const isCopy = computed(() => isMounted.value && typeof route.query.copyFrom === "string" && route.query.copyFrom !== "");
 const isDraftReady = ref(false);
 const isFromDraft = ref(false);
 const taxonomyHint = ref("");
@@ -436,6 +438,7 @@ const prefillFromProduct = async (sourceId: string) => {
 };
 
 onMounted(async () => {
+  isMounted.value = true;
   try {
     await loadCategories();
   } catch (error) {

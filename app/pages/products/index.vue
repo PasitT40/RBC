@@ -192,7 +192,7 @@ const listTop = ref<HTMLElement | null>(null);
 // แก้ไขสินค้าเสร็จแล้วกลับมาที่ผลค้นหาและตัวกรองเดิม
 const route = useRoute();
 const listUrl = useProductListUrl();
-watch(() => route.fullPath, (path) => { if (route.path === "/products") listUrl.value = path; }, { immediate: true });
+watch(() => route.fullPath, (path) => { if (trimPath(route.path) === "/products") listUrl.value = path; }, { immediate: true });
 
 // มือถือแถบสถานะเลื่อนได้ แท็บที่เลือกจากลิงก์ต้องมองเห็น
 const tabRow = ref<HTMLElement | null>(null);
@@ -269,7 +269,7 @@ const fromMenu = (run: (item: ProductRecord) => void) => {
 const menuReservation = computed(() => reservations.find(menuProduct.value));
 const menuReservationText = computed(() => {
   const record = menuReservation.value;
-  if (!record) return "ยังไม่มีข้อมูลผู้จอง";
+  if (!record) return menuProduct.value?.reservation_id && reservations.status.value !== "ready" ? "ยังโหลดข้อมูลผู้จองไม่ได้" : "ยังไม่มีข้อมูลผู้จอง";
   return [record.customer_name || "ไม่ได้ใส่ชื่อ", record.deposit_amount ? `มัดจำ ${formatMoney(record.deposit_amount)} บาท` : ""].filter(Boolean).join(" · ");
 });
 

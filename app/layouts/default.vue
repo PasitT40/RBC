@@ -22,14 +22,15 @@ const MENU_GROUPS = [
   { label: "ตั้งค่าร้าน", items: SETUP_MENU },
 ];
 
-const isActive = (to: string) => (to === "/" ? route.path === "/" : route.path === to || route.path.startsWith(`${to}/`));
+const path = computed(() => trimPath(route.path));
+const isActive = (to: string) => (to === "/" ? path.value === "/" : path.value === to || path.value.startsWith(`${to}/`));
 
-const isProductForm = computed(() => route.path === "/products/create" || route.path.startsWith("/products/edit"));
+const isProductForm = computed(() => path.value === "/products/create" || path.value.startsWith("/products/edit"));
 // หน้าที่มีแถบบันทึกติดขอบล่าง
-const hasSaveBar = computed(() => isProductForm.value || route.path === "/settings");
+const hasSaveBar = computed(() => isProductForm.value || path.value === "/settings");
 const pageTitle = computed(() => {
-  if (route.path === "/products/create") return "เพิ่มสินค้า";
-  if (route.path.startsWith("/products/edit")) return "แก้ไขสินค้า";
+  if (path.value === "/products/create") return "เพิ่มสินค้า";
+  if (path.value.startsWith("/products/edit")) return "แก้ไขสินค้า";
   return [...DAILY_MENU, ...SETUP_MENU].find((item) => isActive(item.to))?.title ?? "";
 });
 const isSetupActive = computed(() => SETUP_MENU.some((item) => isActive(item.to)));

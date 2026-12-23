@@ -43,14 +43,30 @@ const revokePreview = (item?: SiteImage) => {
 };
 const releaseAll = () => [...lists.banners, ...lists.credits].forEach(revokePreview);
 
-const toItems = (list: ListName, records: { id: string; image_url: string; active?: boolean }[]): SiteImage[] =>
-  records.map((record, index) => ({
-    id: record.id || `${ID_PREFIX[list]}-${index + 1}`,
-    image_url: record.image_url ?? "",
-    active: record.active !== false,
-    file: null,
-    preview_url: record.image_url ?? "",
-  }));
+const unusedId = (list: ListName, used: Set<string>, start: number) => {
+  let number = start;
+  while (used.has(`${ID_PREFIX[list]}-${number}`)) number += 1;
+  return `${ID_PREFIX[list]}-${number}`;
+};
+
+// หน้าเดิมเคยสร้าง id ซ้ำได้ ตัวที่ซ้ำได้ id ใหม่ ส่วนรูปยังชี้ไฟล์เดิม
+const toItems = (list: ListName, records: { id: string; image_url: string; active?: boolean }[]): SiteImage[] => {
+  const known = new Set(records.map((record) => record.id));
+  const seen = new Set<string>();
+  return records.map((record, index) => {
+    const id = record.id && !seen.has(record.id) ? record.id : unusedId(list, known, index + 1);
+    known.add(id);
+    seen.add(id);
+    return toItem(id, record);
+  });
+};
+const toItem = (id: string, record: { image_url: string; active?: boolean }): SiteImage => ({
+  id,
+  image_url: record.image_url ?? "",
+  active: record.active !== false,
+  file: null,
+  preview_url: record.image_url ?? "",
+});
 
 const loadSettings = async () => {
   loading.value = true;
@@ -86,9 +102,7 @@ const listArea = ref<HTMLElement | null>(null);
 /** รูปถูกเก็บแยกโฟลเดอร์ตาม id จึงต้องไม่ใช้เลขซ้ำกับรายการที่เหลืออยู่ */
 const addItem = async (list: ListName) => {
   const used = new Set(lists[list].map((item) => item.id));
-  let number = lists[list].length + 1;
-  while (used.has(`${ID_PREFIX[list]}-${number}`)) number += 1;
-  lists[list].push({ id: `${ID_PREFIX[list]}-${number}`, image_url: "", active: true, file: null, preview_url: "" });
+  lists[list].push({ id: unusedId(list, used, lists[list].length + 1), image_url: "", active: true, file: null, preview_url: "" });
   await nextTick();
   listArea.value?.querySelector<HTMLElement>("li:last-child input[type=file]")?.focus();
 };
