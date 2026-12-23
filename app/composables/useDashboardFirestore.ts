@@ -27,10 +27,13 @@ export function useDashboardFirestore() {
       constraints.push(where("sold_yyyymm", "<=", period.toMonth));
     }
 
-    constraints.push(limit(input.maxOrders ?? 5000));
+    const maxOrders = input.maxOrders ?? 5000;
+    constraints.push(limit(maxOrders));
     const snap = await getDocs(query(collection($db, "orders"), ...constraints));
     return {
       period,
+      // Past the limit the newest months are the ones left out, so figures would be wrong.
+      truncated: snap.size >= maxOrders,
       items: snap.docs
         .map((d) => ({ id: d.id, ...d.data() } as OrderRecord))
         .sort((a, b) => getTime(b.sold_at) - getTime(a.sold_at)),

@@ -254,6 +254,13 @@ export function useCategoriesFirestore() {
       .sort((left, right) => (left.order ?? Number.MAX_SAFE_INTEGER) - (right.order ?? Number.MAX_SAFE_INTEGER));
   };
 
+  // Every mapping, including switched-off ones and those without an order, for the
+  // categories page. Product forms must keep using getBrandsByCategory (active only).
+  const getCategoryBrandMappings = async (): Promise<CategoryBrandRecord[]> => {
+    const snap = await getDocs(collection($db, "category_brands"));
+    return sortMappingDocs(snap.docs).map((d) => ({ id: d.id, ...d.data() } as CategoryBrandRecord));
+  };
+
   const getNextCollectionOrder = async (collectionName: string, scope: OrderScope = {}) => {
     if (collectionName === "category_brands" && scope.categoryId) {
       const snap = await getDocs(
@@ -629,6 +636,7 @@ export function useCategoriesFirestore() {
     getCategories: (input?: { isActive?: boolean }) => track(() => getCategories(input), "กำลังโหลดหมวดหมู่...", { blocking: false }),
     getSubcategories: (input?: { isActive?: boolean }) => track(() => getSubcategories(input), "กำลังโหลดแบรนด์...", { blocking: false }),
     getBrandsByCategory: (categoryId: string) => track(() => getBrandsByCategory(categoryId), "กำลังโหลดแบรนด์...", { blocking: false }),
+    getCategoryBrandMappings: () => track(() => getCategoryBrandMappings(), "กำลังโหลดแบรนด์...", { blocking: false }),
     addCategory: (data: { name: string; file?: File; order?: number; [key: string]: any }) => track(() => addCategory(data), "กำลังบันทึกหมวดหมู่..."),
     addSubcategory: (data: any) => track(() => addSubcategory(data), "กำลังบันทึกแบรนด์..."),
     updateCategory: (id: string, data: { name?: string; file?: File; is_active?: boolean; order?: number; [key: string]: any }) => track(() => updateCategory(id, data), "กำลังอัปเดตหมวดหมู่..."),

@@ -108,6 +108,8 @@ export default defineNuxtConfig({
       firebaseAppId: process.env.NUXT_PUBLIC_FIREBASE_APP_ID,
       firebaseMeasurementId: process.env.NUXT_PUBLIC_FIREBASE_MEASUREMENT_ID,
       firestoreDatabaseId: process.env.NUXT_PUBLIC_FIRESTORE_DATABASE_ID || "",
+      // ที่อยู่หน้าร้าน ใช้ต่อเป็นลิงก์ในข้อความโพสต์ ว่างไว้ = ไม่ใส่ลิงก์
+      storefrontUrl: process.env.NUXT_PUBLIC_STOREFRONT_URL || "",
     },
   },
 });

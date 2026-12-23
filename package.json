@@ -38,7 +38,7 @@
     "data:reseed:verify": "APP_ENV=development node scripts/reseed-dev-dataset.cjs --verify",
     "data:backfill-product-search": "node scripts/backfill-product-search.cjs",
     "data:backfill-product-condition": "node scripts/backfill-product-condition.cjs",
-    "test:scripts": "node --test scripts/lib/backfill.test.cjs",
+    "test:scripts": "node --test scripts/lib/backfill.test.cjs scripts/lib/app-utils.test.mjs",
     "deploy:hosting:dev": "set -a && . ./.env.development && set +a && nuxt generate && npx firebase-tools@15.37.0 deploy --only hosting:backoffice",
     "deploy:hosting:prod": "set -a && . ./.env.production && set +a && nuxt generate && npx firebase-tools@15.37.0 deploy --only hosting:backoffice-prod",
     "deploy:firestore": "echo \"deploy:firestore reached dev and prod together. Use yarn deploy:firestore:dev or yarn deploy:firestore:prod.\" && exit 1",
