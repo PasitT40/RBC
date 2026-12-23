@@ -6,7 +6,5 @@ const label = computed(() => (isDark.value ? "เปลี่ยนเป็น�
 </script>
 
 <template>
-  <button type="button" class="rbc-icon-btn" :aria-label="label" :title="label" @click="toggle()">
-    <v-icon size="20">{{ isDark ? "mdi-weather-sunny" : "mdi-weather-night" }}</v-icon>
-  </button>
+  <UiButton variant="ghost" icon-only :icon="isDark ? 'mdi-white-balance-sunny' : 'mdi-weather-night'" :aria-label="label" :title="label" @click="toggle()" />
 </template>

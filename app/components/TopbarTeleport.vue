@@ -19,7 +19,7 @@ onMounted(async () => {
 });
 
 watch(
-  () => [route.fullPath, props.to],
+  () => [route.path, props.to],
   async () => {
     targetReady.value = false;
     await nextTick();

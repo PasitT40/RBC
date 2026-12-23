@@ -1,207 +1,148 @@
 <script setup lang="ts">
-import ThemeToggle from "~/components/ThemeToggle.vue";
+import { useThemeMode } from "~/composables/useThemeMode";
 
 const { logout } = useAuthFirebase();
-const runtimeConfig = useRuntimeConfig();
-const firestoreDatabaseId = computed(() => String(runtimeConfig.public.firestoreDatabaseId || ""));
-
-const userEmail = computed(() => {
-  try {
-    const { user } = useAuthSession()
-    return user?.value?.email || ''
-  } catch { return '' }
-})
-const userInitial = computed(() => userEmail.value.charAt(0).toUpperCase())
-
-// HTML ที่ generate ไว้ไม่รู้ว่าใครล็อกอิน จึงจองที่ไว้ก่อนแล้วค่อยเติมข้อมูลหลัง mount
-// (ไม่ให้ hydration ไม่ตรงกัน และหน้าจอไม่กระโดด)
-const isMounted = ref(false)
-onMounted(() => { isMounted.value = true })
-const showUser = computed(() => isMounted.value && Boolean(userEmail.value))
-
+const { databaseId, isProduction, databaseLabel } = useDatabaseTag();
+const { shownEmail, initial } = useShellUser();
+const { isDark, toggle } = useThemeMode();
 const route = useRoute();
 
-const menu = [
-  { title: "Dashboard", icon: "mdi-view-dashboard-outline", to: "/" },
-  { title: "สินค้า", icon: "mdi-package-variant-closed", to: "/products" },
-  { title: "หมวดหมู่", icon: "mdi-tag-multiple-outline", to: "/categories" },
+const DAILY_MENU = [
+  { title: "ภาพรวม", icon: "mdi-view-dashboard-outline", to: "/" },
+  { title: "สินค้า", icon: "mdi-camera-outline", to: "/products" },
   { title: "รายงาน", icon: "mdi-chart-bar", to: "/report" },
-  { title: "ตั้งค่า", icon: "mdi-cog-outline", to: "/settings" },
+];
+const SETUP_MENU = [
+  { title: "หมวดหมู่และแบรนด์", short: "หมวดหมู่", icon: "mdi-tag-multiple-outline", to: "/categories" },
+  { title: "หน้าเว็บ", icon: "mdi-web", to: "/settings" },
+];
+const MENU_GROUPS = [
+  { label: "งานประจำวัน", items: DAILY_MENU },
+  { label: "ตั้งค่าร้าน", items: SETUP_MENU },
 ];
 
-const routeTitles: Record<string, string> = {
-  "/": "Dashboard",
-  "/products": "สินค้า",
-  "/products/create": "เพิ่มสินค้า",
-  "/categories": "หมวดหมู่",
-  "/report": "รายงาน",
-  "/settings": "ตั้งค่า",
-};
+const isActive = (to: string) => (to === "/" ? route.path === "/" : route.path === to || route.path.startsWith(`${to}/`));
 
+const isProductForm = computed(() => route.path === "/products/create" || route.path.startsWith("/products/edit"));
+// หน้าที่มีแถบบันทึกติดขอบล่าง
+const hasSaveBar = computed(() => isProductForm.value || route.path === "/settings");
 const pageTitle = computed(() => {
-  const path = route.path;
-  if (routeTitles[path]) return routeTitles[path];
-  if (/^\/products\/edit/.test(path)) return "แก้ไขสินค้า";
-  return "";
+  if (route.path === "/products/create") return "เพิ่มสินค้า";
+  if (route.path.startsWith("/products/edit")) return "แก้ไขสินค้า";
+  return [...DAILY_MENU, ...SETUP_MENU].find((item) => isActive(item.to))?.title ?? "";
 });
+const isSetupActive = computed(() => SETUP_MENU.some((item) => isActive(item.to)));
+
+useHead({ title: computed(() => `${pageTitle.value || "ระบบหลังบ้าน"} · RB Camera`) });
+
+const accountTarget = ref<HTMLElement | null>(null);
+const accountMenu = ref<{ close: () => void } | null>(null);
+const openAccount = (event: MouseEvent) => { accountTarget.value = event.currentTarget as HTMLElement; };
+
+const switchTheme = () => {
+  toggle();
+  accountMenu.value?.close();
+};
+const signOut = () => {
+  accountMenu.value?.close();
+  void logout();
+};
+watch(() => route.fullPath, () => { accountTarget.value = null; });
 </script>
 
 <template>
   <div class="rbc-shell">
-    <!-- Sidebar -->
-    <aside class="rbc-sidebar">
-      <!-- Logo section -->
-      <div class="rbc-sidebar__logo">
-        <div class="rbc-sidebar__logo-icon">
-          <img src="/img/logo.png" alt="RB Camera" />
-        </div>
+    <aside class="rbc-side">
+      <div class="rbc-side__brand">
+        <div class="rbc-side__logo"><img src="/img/logo.png" alt=""></div>
         <div>
-          <div class="rbc-sidebar__logo-name">RBC Camera</div>
-          <div class="rbc-sidebar__logo-sub">Backoffice System</div>
+          <div class="rbc-side__name">RB Camera</div>
+          <div class="rbc-side__sub">ระบบหลังบ้าน</div>
         </div>
       </div>
 
-      <!-- Nav -->
-      <v-list nav density="compact" class="rbc-sidebar__nav">
-        <div class="rbc-sidebar__nav-label">เมนูหลัก</div>
-        <v-list-item
-          v-for="item in menu"
-          :key="item.to"
-          :to="item.to"
-          :exact="item.to === '/'"
-          rounded="lg"
-          min-height="44"
-        >
-          <template #prepend>
-            <v-icon :icon="item.icon" size="18" />
-          </template>
-          <template #title>
-            <span class="rbc-sidebar__nav-title">{{ item.title }}</span>
-          </template>
-        </v-list-item>
-      </v-list>
+      <nav aria-label="เมนูหลัก">
+        <template v-for="group in MENU_GROUPS" :key="group.label">
+          <div class="rbc-side__group">{{ group.label }}</div>
+          <NuxtLink
+            v-for="item in group.items"
+            :key="item.to"
+            :to="item.to"
+            class="rbc-side__link"
+            :aria-current="isActive(item.to) ? 'page' : undefined"
+            :aria-label="item.title"
+          >
+            <v-icon :icon="item.icon" size="20" />
+            <span class="rbc-long">{{ item.title }}</span>
+            <span class="rbc-short">{{ "short" in item ? item.short : item.title }}</span>
+          </NuxtLink>
+        </template>
+      </nav>
 
-      <!-- Footer -->
-      <div class="rbc-sidebar__footer">
-        <!-- User info -->
-        <div class="rbc-sidebar__user" :class="{ 'rbc-user-placeholder': !showUser }">
-          <div class="rbc-sidebar__user-avatar">{{ showUser ? userInitial : "" }}</div>
-          <div class="rbc-sidebar__user-email">{{ showUser ? userEmail : "" }}</div>
+      <div class="rbc-side__foot">
+        <div v-if="databaseId" :class="['rbc-envtag', isProduction && 'rbc-prod']" :title="`ฐานข้อมูล: ${databaseId}`">
+          <b>{{ databaseLabel }}</b><span>{{ databaseId }}</span>
         </div>
-        <v-btn
-          block
-          variant="text"
-          rounded="lg"
-          class="text-none mt-1"
-          style="color: var(--rbc-danger-strong);"
-          @click="logout()"
-        >
-          <v-icon start size="16">mdi-logout</v-icon>
-          ออกจากระบบ
-        </v-btn>
-        <div v-if="firestoreDatabaseId" class="rbc-sidebar__meta">
-          DB: {{ firestoreDatabaseId }}
-        </div>
+        <button type="button" class="rbc-profile" aria-haspopup="menu" aria-label="บัญชีและธีม" @click="openAccount">
+          <span class="rbc-avatar">{{ initial }}</span>
+          <span class="rbc-profile__mail">{{ shownEmail }}</span>
+          <v-icon class="rbc-profile__mail-icon" icon="mdi-chevron-up" size="18" />
+        </button>
       </div>
     </aside>
 
-    <!-- Main area -->
     <div class="rbc-main">
-      <!-- Topbar -->
-      <header class="rbc-topbar">
-        <div>
-          <div class="rbc-topbar__title">{{ pageTitle }}</div>
-          <div id="rbc-topbar-subtitle" class="rbc-topbar__sub" />
+      <header class="rbc-top">
+        <UiButton
+          v-if="isProductForm"
+          class="rbc-top__back"
+          variant="ghost"
+          icon-only
+          icon="mdi-arrow-left"
+          to="/products"
+          aria-label="กลับไปหน้าสินค้า"
+        />
+        <div class="rbc-top__text">
+          <h1 class="rbc-top__title">{{ pageTitle }}</h1>
+          <div id="rbc-topbar-subtitle" class="rbc-top__sub" />
         </div>
-        <div class="rbc-topbar__right">
-          <div id="rbc-topbar-actions" class="rbc-topbar__actions" />
-          <ThemeToggle />
-          <div class="rbc-topbar__avatar" :class="{ 'rbc-user-placeholder': !showUser }" aria-hidden="true">{{ showUser ? userInitial : "" }}</div>
-        </div>
+        <div id="rbc-topbar-actions" class="rbc-top__actions" />
       </header>
 
-      <!-- Page content -->
-      <main class="rbc-page">
+      <main :class="['rbc-page', hasSaveBar && 'rbc-page--form', hasSaveBar && !isProductForm && 'rbc-page--nav']">
         <slot />
       </main>
     </div>
+
+    <nav v-if="!isProductForm" class="rbc-bnav" aria-label="เมนูมือถือ">
+      <NuxtLink v-for="item in DAILY_MENU.slice(0, 2)" :key="item.to" :to="item.to" :aria-current="isActive(item.to) ? 'page' : undefined">
+        <span><v-icon :icon="item.icon" size="24" /></span>{{ item.title }}
+      </NuxtLink>
+      <NuxtLink to="/products/create" class="rbc-add" aria-label="เพิ่มสินค้า">
+        <span><v-icon icon="mdi-plus" size="22" /></span>เพิ่ม
+      </NuxtLink>
+      <NuxtLink :to="DAILY_MENU[2]!.to" :aria-current="isActive('/report') ? 'page' : undefined">
+        <span><v-icon :icon="DAILY_MENU[2]!.icon" size="24" /></span>{{ DAILY_MENU[2]!.title }}
+      </NuxtLink>
+      <button type="button" aria-haspopup="menu" :aria-current="isSetupActive ? 'page' : undefined" @click="openAccount">
+        <span><v-icon icon="mdi-menu" size="24" /></span>เมนู
+      </button>
+    </nav>
+
+    <UiMenu ref="accountMenu" :target="accountTarget" label="บัญชีและการตั้งค่า" location="top start" @close="accountTarget = null">
+      <div class="rbc-menu__head">เข้าสู่ระบบด้วย<b>{{ shownEmail }}</b></div>
+      <div class="rbc-menu__sep" />
+      <div class="rbc-only-phone">
+        <UiMenuItem v-for="item in SETUP_MENU" :key="item.to" :icon="item.icon" :label="item.title" :to="item.to" @click="accountMenu?.close()" />
+        <div class="rbc-menu__sep" />
+      </div>
+      <UiMenuItem
+        :icon="isDark ? 'mdi-white-balance-sunny' : 'mdi-weather-night'"
+        :label="isDark ? 'ธีมสว่าง' : 'ธีมมืด'"
+        @click="switchTheme"
+      />
+      <UiMenuItem icon="mdi-logout" label="ออกจากระบบ" danger @click="signOut" />
+      <div v-if="databaseId" class="rbc-menu__head rbc-only-phone">ฐานข้อมูล: {{ databaseLabel }} ({{ databaseId }})</div>
+    </UiMenu>
   </div>
 </template>
-
-<style scoped>
-.rbc-user-placeholder {
-  visibility: hidden;
-}
-
-/* Sidebar user info */
-.rbc-sidebar__user {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  margin-bottom: 4px;
-  border-radius: 10px;
-  background: var(--rbc-surface-subtle);
-}
-
-.rbc-sidebar__user-avatar {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, var(--rbc-orange-500), var(--rbc-orange-600));
-  color: white;
-  font-size: 12px;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.rbc-sidebar__user-email {
-  font-size: 11px;
-  color: var(--rbc-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
-/* Topbar title/sub size overrides */
-.rbc-topbar__title {
-  font-size: 17px;
-}
-
-.rbc-topbar__sub {
-  font-size: 12px;
-}
-
-/* Topbar right side */
-.rbc-topbar__right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.rbc-topbar__avatar {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, var(--rbc-orange-500), var(--rbc-orange-600));
-  color: white;
-  font-size: 13px;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  box-shadow: 0 2px 8px rgba(249, 115, 22, 0.30);
-}
-
-@media (max-width: 959px) {
-  .rbc-topbar__right {
-    width: 100%;
-    justify-content: space-between;
-  }
-}
-</style>

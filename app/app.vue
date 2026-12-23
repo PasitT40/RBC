@@ -11,7 +11,7 @@ initThemeMode();
     <VProgressLinear
       :active="isLoading"
       :indeterminate="isLoading"
-      color="#f5962f"
+      color="primary"
       height="3"
       absolute
       location="top"
@@ -21,17 +21,11 @@ initThemeMode();
       :model-value="isBlocking"
       persistent
       class="d-flex align-center justify-center"
-      scrim="var(--rbc-overlay-scrim)"
+      scrim="var(--rbc-scrim)"
     >
-      <div class="tw:flex tw:min-w-[220px] tw:flex-col tw:items-center tw:gap-4 tw:rounded-2xl tw:px-8 tw:py-7 tw:shadow-xl"
-        style="background: var(--rbc-surface)">
-        <VProgressCircular
-          indeterminate
-          color="#f5962f"
-          size="54"
-          width="5"
-        />
-        <div class="tw:text-sm tw:font-semibold tw:text-slate-700">{{ message }}</div>
+      <div class="rbc-busy" role="status">
+        <span class="rbc-spin" aria-hidden="true" />
+        <span>{{ message }}</span>
       </div>
     </VOverlay>
 

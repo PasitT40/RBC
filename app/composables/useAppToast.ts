@@ -16,6 +16,11 @@ const KNOWN_ERRORS: Record<string, string> = {
   "Cannot activate deleted product": "สินค้านี้ถูกลบแล้ว จึงตั้งเป็นพร้อมขายไม่ได้",
   "Cannot set active for sold product": "สินค้านี้ขายแล้ว หากต้องการนำกลับมาขายให้ยกเลิกการขายก่อน",
   "Only reserved products can be set active": "ตั้งเป็นพร้อมขายได้เฉพาะสินค้าที่จองอยู่",
+  "Product is not reserved": "สินค้านี้ไม่ได้อยู่ในสถานะจองแล้ว ลองรีเฟรชหน้ารายการสินค้า",
+  "Reservation has changed": "การจองนี้ถูกแก้จากที่อื่นแล้ว รีเฟรชหน้าแล้วลองใหม่",
+  "Reservation detail is too long": "ข้อมูลผู้จองยาวเกินไป",
+  "Invalid deposit amount": "มัดจำต้องเป็นตัวเลข 0 หรือมากกว่า",
+  "Invalid due date": "วันครบกำหนดไม่ถูกต้อง",
   "Only active products can be deleted": "ลบได้เฉพาะสินค้าที่พร้อมขาย",
   "Order not found": "ไม่พบรายการขายนี้",
   "Order id already exists with non-confirmed state": "รายการขายนี้เคยถูกยกเลิกไปแล้ว กรุณาบันทึกการขายใหม่",
@@ -45,9 +50,10 @@ const HTML_ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": 
 const toSafeHtml = (message: string) =>
   message.replace(/[&<>"']/g, (char) => HTML_ENTITIES[char] ?? char).replaceAll("&lt;br&gt;", "<br>");
 
+type ToastAction = { label: string; run: () => void };
+
 export function useAppToast() {
   const toast = useToast();
-  const position = "topRight" as const;
 
   const resolveErrorMessage = (input: unknown, fallback = "เกิดข้อผิดพลาด") => {
     if (input instanceof Error && input.message.trim()) return toThaiMessage(input.message.trim());
@@ -55,25 +61,37 @@ export function useAppToast() {
     return fallback;
   };
 
-  const success = (message: string) => {
-    toast.success({
-      title: "สำเร็จ",
+  const show = (kind: "success" | "error" | "warning", message: string, icon: string, action?: ToastAction) => {
+    toast[kind]({
+      title: "",
       message: toSafeHtml(message),
-      position,
-    });
+      icon: `mdi ${icon}`,
+      position: "bottomCenter",
+      // ข้อความที่ต้องอ่านหรือกดต่อต้องค้างนานกว่าข้อความสำเร็จ
+      timeout: action ? 12000 : kind === "success" ? 3500 : 7000,
+      ...(action
+        ? {
+            buttons: [[
+              `<button type="button">${toSafeHtml(action.label)}</button>`,
+              (instance: any, element: any) => {
+                instance.hide({}, element);
+                action.run();
+              },
+              false,
+            ]],
+          }
+        : {}),
+    } as any);
   };
 
+  const success = (message: string, action?: ToastAction) => show("success", message, "mdi-check", action);
+  const warning = (message: string, action?: ToastAction) => show("warning", message, "mdi-alert-outline", action);
+
+  /** ถ้าส่ง fallback มาด้วย จะขึ้นต้นด้วยสิ่งที่ทำไม่สำเร็จ แล้วตามด้วยสาเหตุ */
   const error = (input: unknown, fallback?: string) => {
-    toast.error({
-      title: "เกิดข้อผิดพลาด",
-      message: toSafeHtml(resolveErrorMessage(input, fallback)),
-      position,
-    });
+    const reason = resolveErrorMessage(input, fallback);
+    show("error", fallback && reason !== fallback ? `${fallback}: ${reason}` : reason, "mdi-alert-circle-outline");
   };
 
-  return {
-    success,
-    error,
-    resolveErrorMessage,
-  };
+  return { success, warning, error, resolveErrorMessage };
 }
