@@ -40,6 +40,11 @@ const KNOWN_PATTERNS: Array<[RegExp, string]> = [
 const toThaiMessage = (message: string) =>
   KNOWN_ERRORS[message] ?? KNOWN_PATTERNS.find(([pattern]) => pattern.test(message))?.[1] ?? message;
 
+// iziToast แสดงข้อความเป็น HTML ชื่อที่ผู้ใช้พิมพ์จึงต้อง escape เหลือไว้เฉพาะ <br> ที่ระบบใช้ขึ้นบรรทัดใหม่
+const HTML_ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const toSafeHtml = (message: string) =>
+  message.replace(/[&<>"']/g, (char) => HTML_ENTITIES[char] ?? char).replaceAll("&lt;br&gt;", "<br>");
+
 export function useAppToast() {
   const toast = useToast();
   const position = "topRight" as const;
@@ -53,7 +58,7 @@ export function useAppToast() {
   const success = (message: string) => {
     toast.success({
       title: "สำเร็จ",
-      message,
+      message: toSafeHtml(message),
       position,
     });
   };
@@ -61,7 +66,7 @@ export function useAppToast() {
   const error = (input: unknown, fallback?: string) => {
     toast.error({
       title: "เกิดข้อผิดพลาด",
-      message: resolveErrorMessage(input, fallback),
+      message: toSafeHtml(resolveErrorMessage(input, fallback)),
       position,
     });
   };

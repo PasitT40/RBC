@@ -108,7 +108,7 @@ export function useOrdersFirestore() {
         previous_product_status: prevStatus,
         category_id: product.category_id,
         brand_id: product.brand_id,
-        brand_name: product.brand_name,
+        brand_name: product.brand_name ?? "",
         sold_channel: payload.sold_channel,
         sold_price: soldPrice,
         sold_yyyymm: soldMonthKey,
@@ -122,8 +122,8 @@ export function useOrdersFirestore() {
           name: product.name,
           slug: product.slug,
           cover_image: product.cover_image ?? "",
-          category_name: product.category_name,
-          brand_name: product.brand_name,
+          category_name: product.category_name ?? "",
+          brand_name: product.brand_name ?? "",
         },
       });
 
@@ -157,7 +157,7 @@ export function useOrdersFirestore() {
         doc($db, "dashboard_brand_stats", String(product.brand_id)),
         {
           brand_id: product.brand_id,
-          brand_name: product.brand_name,
+          brand_name: product.brand_name ?? "",
           sales_count: increment(1),
           sales_amount: increment(soldPrice),
           cost_amount: increment(costAtSale),
@@ -231,7 +231,7 @@ export function useOrdersFirestore() {
         doc($db, "dashboard_brand_stats", String(order.brand_id)),
         {
           brand_id: order.brand_id,
-          brand_name: order.brand_name,
+          brand_name: order.brand_name ?? "",
           sales_count: increment(-1),
           sales_amount: increment(-Number(order.sold_price ?? 0)),
           cost_amount: increment(-Number(order.cost_price_at_sale ?? 0)),

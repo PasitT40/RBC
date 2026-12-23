@@ -36,6 +36,23 @@ const cancel = () => {
   if (!props.loading) emit("cancel");
 };
 
+// จำปุ่มที่เปิดกล่องไว้คืนโฟกัสตอนปิด ถ้าเปิดจากเมนู รายการในเมนูจะหายไปแล้ว จึงคืนให้ปุ่มที่เปิดเมนูแทน
+let opener: HTMLElement | null = null;
+watch(() => props.modelValue, (isOpen) => {
+  if (!isOpen) return;
+  const active = document.activeElement as HTMLElement | null;
+  const menuId = active?.closest<HTMLElement>(".v-menu [id], .v-menu[id]")?.id;
+  const menuButton = menuId
+    ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(menuId)}"], [aria-owns="${CSS.escape(menuId)}"]`)
+    : null;
+  opener = menuButton ?? active;
+}, { flush: "sync" });
+
+const restoreFocus = () => {
+  if (opener?.isConnected) opener.focus();
+  opener = null;
+};
+
 // โฟกัสที่ปุ่มยกเลิกก่อน กด Enter พลาดจะได้ไม่ลบข้อมูล
 const focusCancel = () => cancelButton.value?.$el.focus();
 </script>
@@ -49,6 +66,7 @@ const focusCancel = () => cancelButton.value?.$el.focus();
     :aria-labelledby="`${id}-title`"
     :aria-describedby="`${id}-text`"
     @after-enter="focusCancel"
+    @after-leave="restoreFocus"
     @keydown.esc.stop="cancel"
   >
     <div class="rbc-danger-dialog">

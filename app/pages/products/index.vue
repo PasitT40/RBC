@@ -841,7 +841,7 @@ onMounted(loadProducts);
       </div>
     </div>
 
-  <v-dialog v-model="saleDialog" max-width="480" persistent>
+  <v-dialog v-model="saleDialog" max-width="480" persistent aria-label="บันทึกการขาย">
     <div class="rbc-modal">
       <!-- Header -->
       <div class="rbc-modal__header">

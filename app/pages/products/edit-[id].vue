@@ -10,7 +10,7 @@ import type { ProductRecord } from "../../composables/firestore/types";
 import { PRODUCT_STATUS_META } from "~/utils/productStatus";
 import { useConfirmPrompt } from "~/composables/useConfirmPrompt";
 import { getProductStatus, isSoftDeletedProduct } from "../../composables/firestore/products";
-import { getPublicProductIssues, normalizeProductSlug } from "../../composables/firestore/publication";
+import { getPublicProductIssues, isValidProductSlug, normalizeProductSlug, sanitizeProductImageUrls } from "../../composables/firestore/publication";
 
 type SelectOption = {
   title: string;
@@ -164,7 +164,20 @@ const existingPreviewUrls = computed(() =>
     .map((entry) => entry.url)
 );
 
-const slugPreview = computed(() => normalizeProductSlug(values.name ?? ""));
+// ชื่อไม่เปลี่ยน ลิงก์ต้องไม่เปลี่ยน ทั้งลิงก์ที่เคยแชร์ไว้และลิงก์ที่เติม SKU ตอนกู้คืนจะได้ใช้ต่อได้
+const slugPreview = computed(() => {
+  const nextSlug = normalizeProductSlug(values.name ?? "");
+  const storedSlug = product.value?.slug ?? "";
+  const isSameName = nextSlug === normalizeProductSlug(product.value?.name ?? "");
+  return isSameName && isValidProductSlug(storedSlug) ? storedSlug : nextSlug;
+});
+
+// สภาพสินค้าเดิมเป็นข้อความที่แปลงเป็นคะแนนไม่ได้ ฟอร์มจะขึ้นค่าเริ่มต้นแทน จึงต้องบอกก่อนบันทึกทับ
+const unreadableCondition = computed(() => {
+  const stored: unknown = product.value?.condition;
+  if (stored === undefined || stored === null || stored === "") return "";
+  return Number.isNaN(normalizeProductCondition(stored, Number.NaN)) ? String(stored) : "";
+});
 
 const derivedCoverImageLabel = computed(() => {
   const firstEntry = imageEntries.value[0];
@@ -286,7 +299,8 @@ const refreshTaxonomy = async () => {
 };
 
 const applyExistingImages = (images: string[]) => {
-  imageEntries.value = images.slice(0, MAX_DETAIL_IMAGES).map((url) => ({ kind: "existing", url }));
+  // ไม่ตัดจำนวน: รูปที่ไม่อยู่ในรายการนี้จะถูกลบไฟล์ทิ้งตอนบันทึก
+  imageEntries.value = images.map((url) => ({ kind: "existing", url }));
   syncImageFilesField();
 };
 
@@ -300,7 +314,7 @@ const onDetailSelected = (files: File | File[] | null) => {
 };
 
 const reorderExistingImages = (urls: string[]) => {
-  imageEntries.value = urls.slice(0, MAX_DETAIL_IMAGES).map((url) => ({ kind: "existing", url }));
+  imageEntries.value = urls.map((url) => ({ kind: "existing", url }));
   syncImageFilesField();
 };
 
@@ -383,6 +397,7 @@ const hydrateForm = async () => {
     product.value = foundProduct;
     isHydrating.value = true;
     await loadBrands(foundProduct.category_id);
+    const isBrandAvailable = brandMappings.value.some((item) => item.brand_id === foundProduct.brand_id);
 
     const nextFormValues = {
       name: foundProduct.name ?? "",
@@ -391,7 +406,8 @@ const hydrateForm = async () => {
       seo_image: foundProduct.seo_image ?? "",
       tiktok_url: foundProduct.tiktok_url ?? "",
       category_id: foundProduct.category_id ?? "",
-      brand_id: foundProduct.brand_id ?? "",
+      // แบรนด์ที่ถูกลบหรือปิดต้องเลือกใหม่ เว้นว่างไว้ให้คำเตือนขึ้น แทนที่จะเห็นเป็นรหัส
+      brand_id: isBrandAvailable ? foundProduct.brand_id : "",
       cost_price: typeof foundProduct.cost_price === "number" ? foundProduct.cost_price : undefined,
       sell_price: typeof foundProduct.sell_price === "number" ? foundProduct.sell_price : undefined,
       condition: normalizeProductCondition(foundProduct.condition),
@@ -402,7 +418,11 @@ const hydrateForm = async () => {
     } satisfies ProductEditFormValues;
 
     resetForm({ values: nextFormValues });
-    applyExistingImages(Array.isArray(foundProduct.images) ? foundProduct.images : []);
+    // รูปแรกคือรูปปก สินค้าเก่าบางตัวเก็บรูปปกแยกไว้หรือไม่ได้อยู่ลำดับแรก
+    applyExistingImages(sanitizeProductImageUrls([
+      foundProduct.cover_image ?? "",
+      ...(Array.isArray(foundProduct.images) ? foundProduct.images : []),
+    ]));
 
     // ProductEditorForm mounts its Vee fields after the loading gate flips off.
     // Re-apply current values on the next tick so registered fields receive them.
@@ -420,6 +440,8 @@ const hydrateForm = async () => {
 };
 
 const submit = handleSubmit(async (formValues) => {
+  if (loading.value || isSaved.value) return;
+
   if (!product.value?.id) {
     appToast.error("ไม่พบสินค้า");
     return;
@@ -538,6 +560,9 @@ onBeforeUnmount(() => {
     @remove-preview="removeDetailImage"
   >
     <template #summary>
+      <v-alert v-if="unreadableCondition" type="warning" variant="tonal" class="mb-6">
+        สภาพสินค้าเดิมคือ "{{ unreadableCondition }}" ซึ่งแปลงเป็นคะแนนไม่ได้ ฟอร์มจึงขึ้นค่าเริ่มต้นไว้ กรุณาตรวจคะแนนสภาพสินค้าก่อนบันทึก
+      </v-alert>
       <v-card rounded="xl" elevation="1" class="mb-6">
         <v-card-item>
           <v-row align="center">

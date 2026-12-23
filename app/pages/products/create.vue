@@ -289,6 +289,9 @@ const goBack = () => {
 };
 
 const submit = handleSubmit(async (formValues) => {
+  // กด Enter ซ้ำส่งฟอร์มได้หลายครั้งก่อนปุ่มจะปิด ถ้าไม่กันจะได้สินค้าซ้ำ
+  if (loading.value || isSaved.value) return;
+
   const selectedCategory = categories.value.find((item) => item.id === formValues.category_id);
   const selectedBrand = brandMappings.value.find((item) => item.brand_id === formValues.brand_id);
 
