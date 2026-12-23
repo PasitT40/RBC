@@ -858,6 +858,7 @@ Do not use `yarn deploy:backoffice:prod` for this release. It deploys everything
 3. `APP_ENV=production yarn data:backfill-product-search --allow-production`. This is a dry run. Check the database id and the number of updates, then run it again with `--execute`. It writes a backup under `.data/backups`, which `--restore <file>` can put back (also a dry run until `--execute` is added).
 4. `yarn deploy:public-api:prod`. Check `/api/health`, a product list with a second page, a Thai search, a multi-word search, one sold product's detail page, and `/api/search?q=<common brand>&limit=60`.
 5. Deploy the RBC-Store storefront.
+6. `yarn deploy:storage:prod`. It is independent of the other steps and can run at any time.
 
 The backfill comes before the API because the new search cannot find a product that has no `search_keywords`.
 
