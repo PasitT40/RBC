@@ -23,19 +23,18 @@ export const buildPostText = (product: Partial<PostProduct>, storefrontUrl = "")
   const shutter = /^\d+$/.test(shutterText) ? Number(shutterText).toLocaleString("en-US") : shutterText;
   const url = buildProductUrl(product, storefrontUrl);
 
-  const details = [
-    Number.isFinite(price) && price > 0 ? `ราคา ${price.toLocaleString("en-US")} บาท` : "",
-    condition && Number.isFinite(Number(condition)) ? `สภาพ ${Number(condition)}/5` : "",
-    shutter ? `ชัตเตอร์ ${shutter} ครั้ง` : "",
-  ].filter(Boolean);
   const defect = text(product.defect_detail);
   const gift = text(product.free_gift_detail);
 
+  const lines = (values: string[]) => values.filter(Boolean).join("\n");
   return [
-    text(product.name),
-    details.join("\n"),
-    defect ? `ตำหนิ: ${defect}` : "",
-    gift ? `ของแถม: ${gift}` : "",
-    url ? `ดูรูปและรายละเอียด\n${url}` : "",
+    lines([text(product.name), Number.isFinite(price) && price > 0 ? `ราคา ${price.toLocaleString("en-US")} บาท` : ""]),
+    lines([
+      condition && Number.isFinite(Number(condition)) ? `สภาพ ${Number(condition)}/5` : "",
+      shutter ? `ชัตเตอร์ ${shutter} ครั้ง` : "",
+      defect ? `ตำหนิ: ${defect}` : "",
+      gift ? `ของแถม: ${gift}` : "",
+    ]),
+    url ? `ดูรูปและรายละเอียด: ${url}` : "",
   ].filter(Boolean).join("\n\n");
 };
