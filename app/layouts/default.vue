@@ -50,6 +50,14 @@ const signOut = () => {
   void logout();
 };
 watch(() => route.fullPath, () => { accountTarget.value = null; });
+
+// เลื่อนหน้าด้วยล้อเมาส์ขณะเคอร์เซอร์อยู่ในช่องราคา เบราว์เซอร์จะเปลี่ยนตัวเลขให้เองโดยไม่รู้ตัว
+const keepNumberOnWheel = (event: WheelEvent) => {
+  const field = document.activeElement;
+  if (field instanceof HTMLInputElement && field.type === "number" && field === event.target) field.blur();
+};
+onMounted(() => document.addEventListener("wheel", keepNumberOnWheel, { passive: true }));
+onBeforeUnmount(() => document.removeEventListener("wheel", keepNumberOnWheel));
 </script>
 
 <template>
