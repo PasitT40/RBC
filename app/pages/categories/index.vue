@@ -1,852 +1,397 @@
 <script lang="ts" setup>
-import { format } from "date-fns";
-import { useForm } from "vee-validate";
-import * as yup from "yup";
 import ConfirmDialog from "~/components/ConfirmDialog.vue";
 import LoadError from "~/components/LoadError.vue";
-import SeoPanel from "~/components/form/SeoPanel.vue";
+import EntityFormDialog from "~/components/categories/EntityFormDialog.vue";
+import EntityThumb from "~/components/categories/EntityThumb.vue";
+import type { BrandRecord, CategoryBrandRecord, CategoryRecord } from "~/composables/firestore/types";
+import { formatDateShort, formatMoney } from "~/utils/format";
 
-type DialogMode = "category" | "subcategory" | null;
-type CategoryLikeItem = Record<string, any>;
-type CategoryFormValues = {
-  name: string;
-  seo_title: string;
-  seo_description: string;
-  seo_image: string;
-  category_id: string;
-  order: number | null;
-  category_brand_order: number | null;
-  image: File | null;
-};
+type BrandRow = { brand: BrandRecord; link: CategoryBrandRecord | null; otherCategories: string[] };
+type UsageKind = "category" | "brand";
+type UsagePrompt = { kind: UsageKind; action: "delete" | "deactivate"; item: CategoryRecord | BrandRecord };
 
-const {
-  addCategory, updateCategory, deleteCategory,
-  addSubcategory, updateSubcategory, deleteSubcategory,
-  isCategoryNameDuplicate, isSubcategoryNameDuplicate,
-  getCategories, getSubcategories,
-} = useCategoriesFirestore();
+const ALL = "all";
+const KIND_LABEL: Record<UsageKind, string> = { category: "หมวดหมู่", brand: "แบรนด์" };
+
+const { updateCategory, deleteCategory, updateSubcategory, deleteSubcategory, getCategories, getSubcategories, getCategoryBrandMappings } = useCategoriesFirestore();
 const { countProductsInCategory, countProductsInBrand } = useProductsFirestore();
-const appToast = useAppToast();
+const toast = useAppToast();
 
-const itemCategory = ref<CategoryLikeItem[]>([]);
-const itemSubCategory = ref<CategoryLikeItem[]>([]);
-const loading = ref(false);
+const categories = shallowRef<CategoryRecord[]>([]);
+const brands = shallowRef<BrandRecord[]>([]);
+const mappings = shallowRef<CategoryBrandRecord[]>([]);
+const status = ref<"loading" | "ready" | "error">("loading");
 const loadError = ref("");
-const saving = ref(false);
-const seoPanelOpen = ref(false);
+const selectedId = ref("");
 const categorySearch = ref("");
 const brandSearch = ref("");
-const errorMessage = ref<string | null>(null);
-const dialogMode = ref<DialogMode>(null);
-const editCategoryItem = ref<CategoryLikeItem | null>(null);
-const editSubcategoryItem = ref<CategoryLikeItem | null>(null);
+const savingId = ref("");
+const formDialog = ref<InstanceType<typeof EntityFormDialog> | null>(null);
 
-const headers = [
-  { title: "ชื่อ", key: "name", align: "center" as const },
-  { title: "ลิงก์หน้าเว็บ", key: "slug", align: "center" as const },
-  { title: "ลำดับ", key: "order", align: "center" as const },
-  { title: "รูปภาพ", key: "image_url", align: "center" as const },
-  { title: "อัปเดตล่าสุด", key: "updated_at", align: "center" as const },
-  { title: "สถานะ", key: "is_active", align: "center" as const },
-  { title: "จัดการ", key: "Action", align: "center" as const },
-];
-
-const subcategoryHeaders = [
-  { title: "ชื่อ", key: "name", align: "center" as const },
-  { title: "ลิงก์หน้าเว็บ", key: "slug", align: "center" as const },
-  { title: "หมวดหมู่", key: "category_name", align: "center" as const },
-  { title: "ลำดับในหมวดหมู่", key: "category_brand_order", align: "center" as const },
-  { title: "รูปภาพ", key: "image_url", align: "center" as const },
-  { title: "อัปเดตล่าสุด", key: "updated_at" },
-  { title: "สถานะ", key: "is_active" },
-  { title: "จัดการ", key: "Action", align: "center" as const },
-];
-
-const emptyFormValues = (): CategoryFormValues => ({
-  name: "",
-  seo_title: "",
-  seo_description: "",
-  seo_image: "",
-  category_id: "",
-  order: null,
-  category_brand_order: null,
-  image: null,
-});
-
-const categoryDialog = computed({
-  get: () => dialogMode.value === "category",
-  set: (value) => {
-    if (!value && dialogMode.value === "category") {
-      dialogMode.value = null;
-      editCategoryItem.value = null;
-    }
-  },
-});
-
-const subcategoryDialog = computed({
-  get: () => dialogMode.value === "subcategory",
-  set: (value) => {
-    if (!value && dialogMode.value === "subcategory") {
-      dialogMode.value = null;
-      editSubcategoryItem.value = null;
-    }
-  },
-});
-
-const isCategoryEditMode = computed(() => editCategoryItem.value !== null);
-const isSubcategoryEditMode = computed(() => editSubcategoryItem.value !== null);
-const formatDate = (date: unknown) => {
-  if (!date) return "";
-
-  const normalizedDate =
-    typeof date === "object" &&
-    date !== null &&
-    "toDate" in date &&
-    typeof (date as { toDate: () => Date }).toDate === "function"
-      ? (date as { toDate: () => Date }).toDate()
-      : new Date(date as string | number | Date);
-
+/** โหลดซ้ำหลังบันทึกให้หน้าเดิมค้างไว้ ไม่กระพริบเป็นโครงโหลด */
+const loadPageData = async (isRefresh = false) => {
+  if (!isRefresh) status.value = "loading";
   try {
-    return format(normalizedDate, "dd/MM/yyyy HH:mm:ss");
-  } catch {
-    return "";
-  }
-};
-
-const categoryOptions = computed(() => itemCategory.value.map((item) => ({
-  title: item.name,
-  value: item.id,
-})));
-
-const schema = computed(() => {
-  if (dialogMode.value === "subcategory") {
-    return yup.object({
-      name: yup.string().required("กรุณากรอกชื่อแบรนด์"),
-      seo_title: yup.string().nullable().default(""),
-      seo_description: yup.string().nullable().default(""),
-      seo_image: yup
-        .string()
-        .transform((value, originalValue) => (originalValue === "" || originalValue === null ? undefined : value))
-        .url("ลิงก์รูป SEO ต้องเป็น URL ที่ถูกต้อง")
-        .nullable()
-        .optional(),
-      category_id: yup.string().required("กรุณาเลือกหมวดหมู่"),
-      order: yup
-        .number()
-        .transform((value, originalValue) => (originalValue === "" || originalValue === null ? null : value))
-        .nullable()
-        .min(1, "ลำดับรวมต้องเริ่มต้นที่ 1"),
-      category_brand_order: yup
-        .number()
-        .transform((value, originalValue) => (originalValue === "" || originalValue === null ? null : value))
-        .nullable()
-        .min(1, "ลำดับในหมวดหมู่ต้องเริ่มต้นที่ 1"),
-      image: isSubcategoryEditMode.value
-        ? yup.mixed().nullable().optional()
-        : yup.mixed().required("กรุณาเลือกรูปภาพ"),
-    });
-  }
-
-  return yup.object({
-    name: yup.string().required("กรุณากรอกชื่อหมวดหมู่"),
-    seo_title: yup.string().nullable().default(""),
-    seo_description: yup.string().nullable().default(""),
-    seo_image: yup
-      .string()
-      .transform((value, originalValue) => (originalValue === "" || originalValue === null ? undefined : value))
-      .url("ลิงก์รูป SEO ต้องเป็น URL ที่ถูกต้อง")
-      .nullable()
-      .optional(),
-    category_id: yup.string().nullable().optional(),
-    order: yup
-      .number()
-      .transform((value, originalValue) => (originalValue === "" || originalValue === null ? null : value))
-      .nullable()
-      .min(1, "ลำดับต้องเริ่มต้นที่ 1"),
-    category_brand_order: yup.number().nullable().optional(),
-    image: isCategoryEditMode.value
-      ? yup.mixed().nullable().optional()
-      : yup.mixed().required("กรุณาเลือกรูปภาพ"),
-  });
-});
-
-const { handleSubmit, resetForm } = useForm<CategoryFormValues>({
-  validationSchema: schema,
-});
-
-const loadPageData = async () => {
-  loading.value = true;
-  try {
-    [itemCategory.value, itemSubCategory.value] = await Promise.all([getCategories(), getSubcategories()]);
-    loadError.value = "";
+    const [nextCategories, nextBrands, nextMappings] = await Promise.all([getCategories(), getSubcategories(), getCategoryBrandMappings()]);
+    categories.value = nextCategories;
+    brands.value = nextBrands;
+    mappings.value = nextMappings;
+    if (selectedId.value !== ALL && !nextCategories.some((item) => item.id === selectedId.value)) selectedId.value = nextCategories[0]?.id ?? ALL;
+    status.value = "ready";
   } catch (error) {
     console.error("โหลดหมวดหมู่และแบรนด์ไม่สำเร็จ", error);
-    loadError.value = appToast.resolveErrorMessage(error, "โหลดหมวดหมู่และแบรนด์ไม่สำเร็จ");
-  } finally {
-    loading.value = false;
-  }
-};
-
-const resetDialogForm = (values: CategoryFormValues) => {
-  errorMessage.value = null;
-  resetForm({ values });
-  seoPanelOpen.value = Boolean(values.seo_title || values.seo_description || values.seo_image);
-};
-
-const closeCategoryDialog = () => {
-  categoryDialog.value = false;
-  editCategoryItem.value = null;
-};
-
-const closeSubcategoryDialog = () => {
-  subcategoryDialog.value = false;
-  editSubcategoryItem.value = null;
-};
-
-const openCreateCategory = async () => {
-  editCategoryItem.value = null;
-  dialogMode.value = "category";
-  await nextTick();
-  resetDialogForm(emptyFormValues());
-};
-
-const toggleCategoryEdit = async (item: CategoryLikeItem) => {
-  editCategoryItem.value = item;
-  dialogMode.value = "category";
-  await nextTick();
-  resetDialogForm({
-    name: item.name,
-    seo_title: item.seo_title || "",
-    seo_description: item.seo_description || "",
-    seo_image: item.seo_image || "",
-    category_id: "",
-    order: typeof item.order === "number" ? item.order : null,
-    category_brand_order: null,
-    image: null,
-  });
-};
-
-const openCreateSubcategory = async () => {
-  editSubcategoryItem.value = null;
-  dialogMode.value = "subcategory";
-  await nextTick();
-  resetDialogForm(emptyFormValues());
-};
-
-const toggleSubcategoryEdit = async (item: CategoryLikeItem) => {
-  editSubcategoryItem.value = item;
-  dialogMode.value = "subcategory";
-  await nextTick();
-  resetDialogForm({
-    name: item.name,
-    seo_title: item.seo_title || "",
-    seo_description: item.seo_description || "",
-    seo_image: item.seo_image || "",
-    category_id: item.category_id || "",
-    order: typeof item.order === "number" ? item.order : null,
-    category_brand_order: typeof item.category_brand_order === "number" ? item.category_brand_order : null,
-    image: null,
-  });
-};
-
-const showDuplicateError = (label: string, name: string) => {
-  errorMessage.value = `ชื่อ${label} "${name}" มีอยู่แล้วในระบบ`;
-  appToast.error(errorMessage.value);
-};
-
-const normalizePositiveOrder = (value: number | string | null | undefined) => {
-  if (value === "" || value === null || value === undefined) return undefined;
-  const numericValue = Number(value);
-  return Number.isFinite(numericValue) && numericValue >= 1 ? Math.trunc(numericValue) : undefined;
-};
-
-const submitCategory = async (values: CategoryFormValues, trimmedName: string) => {
-  if (isCategoryEditMode.value && editCategoryItem.value) {
-    const isDuplicate = await isCategoryNameDuplicate(trimmedName, editCategoryItem.value.id);
-    if (isDuplicate) {
-      showDuplicateError("หมวดหมู่", trimmedName);
-      return false;
+    const message = toast.resolveErrorMessage(error, "โหลดหมวดหมู่และแบรนด์ไม่สำเร็จ");
+    if (isRefresh) toast.error(`บันทึกแล้ว แต่โหลดรายการล่าสุดไม่สำเร็จ: ${message}`);
+    else {
+      loadError.value = message;
+      status.value = "error";
     }
-
-    await updateCategory(editCategoryItem.value.id, {
-      name: trimmedName,
-      seo_title: values.seo_title?.trim() || "",
-      seo_description: values.seo_description?.trim() || "",
-      seo_image: values.seo_image?.trim() || null,
-      order: normalizePositiveOrder(values.order),
-      ...(values.image ? { file: values.image } : {}),
-    });
-    appToast.success("อัปเดตหมวดหมู่สำเร็จ");
-    closeCategoryDialog();
-    return true;
   }
-
-  const isDuplicate = await isCategoryNameDuplicate(trimmedName);
-  if (isDuplicate) {
-    showDuplicateError("หมวดหมู่", trimmedName);
-    return false;
-  }
-
-  await addCategory({
-    name: trimmedName,
-    seo_title: values.seo_title?.trim() || "",
-    seo_description: values.seo_description?.trim() || "",
-    seo_image: values.seo_image?.trim() || null,
-    order: normalizePositiveOrder(values.order),
-    ...(values.image ? { file: values.image } : {}),
-  });
-  appToast.success("สร้างหมวดหมู่สำเร็จ");
-  closeCategoryDialog();
-  return true;
 };
 
-const submitSubcategory = async (values: CategoryFormValues, trimmedName: string) => {
-  if (isSubcategoryEditMode.value && editSubcategoryItem.value) {
-    const isDuplicate = await isSubcategoryNameDuplicate(trimmedName, values.category_id, editSubcategoryItem.value.id);
-    if (isDuplicate) {
-      showDuplicateError("แบรนด์", trimmedName);
-      return false;
-    }
+const isAll = computed(() => selectedId.value === ALL);
+const selected = computed(() => categories.value.find((item) => item.id === selectedId.value) ?? null);
+const categoryNames = computed(() => new Map(categories.value.map((item) => [item.id, item.name])));
+const brandById = computed(() => new Map(brands.value.map((item) => [item.id, item])));
 
-    await updateSubcategory(editSubcategoryItem.value.id, {
-      name: trimmedName,
-      category_id: values.category_id,
-      previous_category_id: editSubcategoryItem.value.category_id || undefined,
-      seo_title: values.seo_title?.trim() || "",
-      seo_description: values.seo_description?.trim() || "",
-      seo_image: values.seo_image?.trim() || null,
-      categoryBrandOrder: normalizePositiveOrder(values.category_brand_order),
-      ...(values.image ? { file: values.image } : {}),
-    });
-    appToast.success("อัปเดตแบรนด์สำเร็จ");
-    closeSubcategoryDialog();
-    return true;
-  }
+/** การจับคู่ของแต่ละแบรนด์ เรียงแบบเดียวกับที่ระบบใช้หา "หมวดแรก" */
+const linksByBrand = computed(() => {
+  const result = new Map<string, CategoryBrandRecord[]>();
+  for (const link of mappings.value) result.set(link.brand_id, [...(result.get(link.brand_id) ?? []), link]);
+  return result;
+});
+const brandCounts = computed(() => {
+  const result = new Map<string, number>();
+  for (const link of mappings.value) if (brandById.value.has(link.brand_id)) result.set(link.category_id, (result.get(link.category_id) ?? 0) + 1);
+  return result;
+});
+const namesOf = (brandId: string, exceptId = "") => [...new Set((linksByBrand.value.get(brandId) ?? [])
+  .filter((link) => link.category_id !== exceptId)
+  .map((link) => categoryNames.value.get(link.category_id) ?? link.category_name ?? "ไม่ทราบหมวดหมู่"))];
 
-  const isDuplicate = await isSubcategoryNameDuplicate(trimmedName, values.category_id);
-  if (isDuplicate) {
-    showDuplicateError("แบรนด์", trimmedName);
-    return false;
-  }
-
-  await addSubcategory({
-    name: trimmedName,
-    category_id: values.category_id,
-    seo_title: values.seo_title?.trim() || "",
-    seo_description: values.seo_description?.trim() || "",
-    seo_image: values.seo_image?.trim() || null,
-    categoryBrandOrder: normalizePositiveOrder(values.category_brand_order),
-    ...(values.image ? { file: values.image } : {}),
+const includesText = (value: string | undefined, search: string) => (value ?? "").toLowerCase().includes(search.trim().toLowerCase());
+const visibleCategories = computed(() => categories.value.filter((item) => includesText(item.name, categorySearch.value)));
+const rows = computed<BrandRow[]>(() => {
+  if (isAll.value) return brands.value.map((brand) => ({ brand, link: linksByBrand.value.get(brand.id)?.[0] ?? null, otherCategories: namesOf(brand.id) }));
+  return mappings.value.flatMap((link) => {
+    const brand = brandById.value.get(link.brand_id);
+    return link.category_id === selectedId.value && brand ? [{ brand, link, otherCategories: namesOf(brand.id, link.category_id) }] : [];
   });
-  appToast.success("สร้างแบรนด์สำเร็จ");
-  closeSubcategoryDialog();
-  return true;
+});
+const visibleRows = computed(() => rows.value.filter((row) => includesText(row.brand.name, brandSearch.value)));
+
+const select = (id: string) => {
+  selectedId.value = id;
+  brandSearch.value = "";
 };
 
-const submit = handleSubmit(async (values) => {
-  if (saving.value) return;
-  saving.value = true;
+/* จำนวนสินค้าของหมวดที่เปิดอยู่ เป็นข้อมูลเสริม นับไม่ได้ก็ไม่ต้องแสดง */
+const productCounts = ref<Record<string, number>>({});
+watch(selected, async (category) => {
+  if (!category || productCounts.value[category.id] !== undefined) return;
   try {
-    errorMessage.value = null;
-    const trimmedName = values.name?.trim() || "";
-    let shouldReload = false;
-
-    if (dialogMode.value === "category") {
-      shouldReload = await submitCategory(values, trimmedName);
-    } else if (dialogMode.value === "subcategory") {
-      shouldReload = await submitSubcategory(values, trimmedName);
-    }
-
-    if (shouldReload) {
-      await loadPageData();
-    }
+    productCounts.value[category.id] = await countProductsInCategory(category.id);
   } catch (error) {
-    console.error("เกิดข้อผิดพลาด:", error);
-    errorMessage.value = appToast.resolveErrorMessage(error, "เกิดข้อผิดพลาด กรุณาลองใหม่");
-    appToast.error(errorMessage.value);
-  } finally {
-    saving.value = false;
+    console.error("นับสินค้าในหมวดหมู่ไม่สำเร็จ", error);
   }
-}, ({ errors }) => {
-  // ช่อง SEO อยู่ในแผงที่พับไว้ ถ้าไม่เปิดให้ ผู้ใช้จะไม่เห็นว่าผิดตรงไหน
-  if (errors.seo_image) seoPanelOpen.value = true;
 });
 
-type UsageKind = "category" | "brand";
-type UsageAction = "delete" | "deactivate";
-type UsagePrompt = { kind: UsageKind; action: UsageAction; item: CategoryLikeItem };
+/* ---------- เพิ่ม / แก้ไข ---------- */
+const addBrand = () => formDialog.value?.open("brand", null, { categoryId: selected.value?.id ?? "", order: null });
+const editBrand = ({ brand, link }: BrandRow) => formDialog.value?.open("brand", brand, { categoryId: link?.category_id ?? "", order: typeof link?.order === "number" ? link.order : null });
 
-const usagePrompt = ref<UsagePrompt | null>(null);
-const usageDialogOpen = ref(false);
+const onSaved = async ({ kind, categoryId }: { kind: UsageKind; id: string; categoryId: string }) => {
+  await loadPageData(true);
+  if (kind === "category" || !isAll.value) select(categoryId);
+};
+
+/* ---------- เปิด ปิด ลบ ---------- */
+const usagePrompt = shallowRef<UsagePrompt | null>(null);
+const usageOpen = ref(false);
 const usageSubmitting = ref(false);
 const usageText = ref("");
+const usageTone = ref<"neutral" | "warn">("neutral");
 let usageRequestId = 0;
-
-const usageKindLabel = (kind: UsageKind) => (kind === "category" ? "หมวดหมู่" : "แบรนด์");
 
 const usageCopy = computed(() => {
   const prompt = usagePrompt.value;
-  if (!prompt) return { title: "", effect: "", confirmLabel: "", icon: "" };
-  const kindLabel = usageKindLabel(prompt.kind);
+  if (!prompt) return { title: "", effect: "", confirmLabel: "" };
+  const label = KIND_LABEL[prompt.kind];
+  const name = `${label} "${prompt.item.name || "-"}"`;
+  const inMany = prompt.kind === "brand" ? namesOf(prompt.item.id) : [];
+  const everywhere = inMany.length > 1 ? ` มีผลกับทุกหมวดที่แบรนด์นี้อยู่ (${inMany.join(", ")})` : "";
   return prompt.action === "delete"
-    ? {
-        title: `ลบ${kindLabel} "${prompt.item.name || "-"}"?`,
-        effect: `การลบ${kindLabel}จะลบรูปภาพทั้งหมดที่เกี่ยวข้องด้วย และไม่สามารถกู้คืนได้`,
-        confirmLabel: "ยืนยันลบ",
-        icon: "mdi-trash-can-outline",
-      }
-    : {
-        title: `ปิดใช้งาน${kindLabel} "${prompt.item.name || "-"}"?`,
-        effect: `จะเลือก${kindLabel}นี้ในหน้าสินค้าไม่ได้จนกว่าจะเปิดใช้งานอีกครั้ง`,
-        confirmLabel: "ปิดใช้งาน",
-        icon: "mdi-eye-off-outline",
-      };
+    ? { title: `ลบ${name}?`, effect: `การลบ${label}จะลบรูปภาพทั้งหมดที่เกี่ยวข้องด้วย และไม่สามารถกู้คืนได้${everywhere}`, confirmLabel: "ยืนยันลบ" }
+    : { title: `ปิดใช้งาน${name}?`, effect: `จะเลือก${label}นี้ในหน้าสินค้าไม่ได้จนกว่าจะเปิดใช้งานอีกครั้ง${everywhere}`, confirmLabel: "ปิดใช้งาน" };
 });
 
 // จำนวนสินค้าเป็นแค่คำเตือน นับไม่ได้ก็ยังทำรายการต่อได้
 const openUsagePrompt = async (prompt: UsagePrompt) => {
   const requestId = ++usageRequestId;
-  const kindLabel = usageKindLabel(prompt.kind);
+  const label = KIND_LABEL[prompt.kind];
   usagePrompt.value = prompt;
   usageText.value = "กำลังตรวจสอบจำนวนสินค้าที่ใช้อยู่...";
-  usageDialogOpen.value = true;
+  usageTone.value = "neutral";
+  usageOpen.value = true;
 
-  let nextText: string;
+  let text: string;
+  let tone: "neutral" | "warn" = "neutral";
   try {
-    const count = prompt.kind === "category"
-      ? await countProductsInCategory(prompt.item.id)
-      : await countProductsInBrand(prompt.item.id);
+    const count = await (prompt.kind === "category" ? countProductsInCategory(prompt.item.id) : countProductsInBrand(prompt.item.id));
     // ปิดหมวดหมู่ไม่ได้ปิดการจับคู่กับแบรนด์ สินค้าเดิมจึงยังเปิดแสดงได้ แต่บันทึกหน้าแก้ไขไม่ได้
     const consequence = prompt.kind === "category" && prompt.action === "deactivate"
-      ? `สินค้าเหล่านี้ยังแสดงบนหน้าเว็บตามเดิม แต่ต้องเลือก${kindLabel}ใหม่ถ้าจะแก้ไข`
-      : `สินค้าจะไม่ถูกลบ แต่ต้องเลือก${kindLabel}ใหม่ก่อนแก้ไขหรือเปิดแสดงบนหน้าเว็บอีกครั้ง`;
-    nextText = count > 0
-      ? `มีสินค้า ${count.toLocaleString("th-TH")} รายการใช้${kindLabel}นี้อยู่ ${consequence}`
-      : `ไม่มีสินค้าที่ใช้${kindLabel}นี้`;
+      ? `สินค้าเหล่านี้ยังแสดงบนหน้าเว็บตามเดิม แต่ต้องเลือก${label}ใหม่ถ้าจะแก้ไข`
+      : `สินค้าจะไม่ถูกลบ แต่ต้องเลือก${label}ใหม่ก่อนแก้ไขหรือเปิดแสดงบนหน้าเว็บอีกครั้ง`;
+    text = count > 0 ? `มีสินค้า ${formatMoney(count)} รายการใช้${label}นี้อยู่ ${consequence}` : `ไม่มีสินค้าที่ใช้${label}นี้`;
+    if (count > 0) tone = "warn";
   } catch (error) {
     console.error("นับสินค้าที่ใช้อยู่ไม่สำเร็จ", error);
-    nextText = `ตรวจสอบไม่ได้ว่ามีสินค้าใช้${kindLabel}นี้อยู่กี่รายการ`;
+    text = `ตรวจสอบไม่ได้ว่ามีสินค้าใช้${label}นี้อยู่กี่รายการ`;
+    tone = "warn";
   }
-  if (requestId === usageRequestId) usageText.value = nextText;
+  if (requestId !== usageRequestId) return;
+  usageText.value = text;
+  usageTone.value = tone;
 };
-
-const confirmCategoryDelete = (item: CategoryLikeItem) => openUsagePrompt({ kind: "category", action: "delete", item });
-const confirmSubcategoryDelete = (item: CategoryLikeItem) => openUsagePrompt({ kind: "brand", action: "delete", item });
 
 const closeUsagePrompt = () => {
   usageRequestId += 1;
-  usageDialogOpen.value = false;
-  // สวิตช์ถูกเลื่อนไปแล้วตอนกด ต้องเลื่อนกลับเมื่อผู้ใช้ไม่ยืนยัน
-  if (usagePrompt.value?.action === "deactivate") usagePrompt.value.item.is_active = true;
+  usageOpen.value = false;
 };
 
-const handleDelete = async (kind: UsageKind, id: string) => {
-  const kindLabel = usageKindLabel(kind);
+const saveActive = async (kind: UsageKind, item: CategoryRecord | BrandRecord, isActive: boolean) => {
+  const label = KIND_LABEL[kind];
+  savingId.value = item.id;
+  try {
+    await (kind === "category" ? updateCategory(item.id, { is_active: isActive }) : updateSubcategory(item.id, { is_active: isActive }));
+    toast.success(`${isActive ? "เปิด" : "ปิด"}ใช้งาน${label}แล้ว`);
+    await loadPageData(true);
+  } catch (error) {
+    console.error(`อัปเดตสถานะ${label}ไม่สำเร็จ`, error);
+    toast.error(error, `อัปเดตสถานะ${label}ไม่สำเร็จ`);
+  } finally {
+    savingId.value = "";
+  }
+};
+
+const removeItem = async (kind: UsageKind, id: string) => {
+  const label = KIND_LABEL[kind];
   try {
     await (kind === "category" ? deleteCategory(id) : deleteSubcategory(id));
-    appToast.success(`ลบ${kindLabel}สำเร็จ`);
-    await loadPageData();
+    toast.success(`ลบ${label}แล้ว`);
+    await loadPageData(true);
   } catch (error) {
-    console.error("ลบไม่สำเร็จ:", error);
-    appToast.error(error, `ลบ${kindLabel}ไม่สำเร็จ`);
+    console.error(`ลบ${label}ไม่สำเร็จ`, error);
+    toast.error(error, `ลบ${label}ไม่สำเร็จ`);
   }
 };
 
 const runUsageAction = async () => {
   const prompt = usagePrompt.value;
   if (!prompt || usageSubmitting.value) return;
-
   usageSubmitting.value = true;
   try {
-    if (prompt.action === "delete") await handleDelete(prompt.kind, prompt.item.id);
-    else if (prompt.kind === "category") await saveCategoryActive(prompt.item, false);
-    else await saveSubcategoryActive(prompt.item, false);
+    if (prompt.action === "delete") await removeItem(prompt.kind, prompt.item.id);
+    else await saveActive(prompt.kind, prompt.item, false);
   } finally {
-    usageRequestId += 1;
     usageSubmitting.value = false;
-    usageDialogOpen.value = false;
+    closeUsagePrompt();
   }
 };
 
-const toggleActive = (kind: UsageKind, item: CategoryLikeItem, nextValue: boolean) => {
-  if (!nextValue) {
-    item.is_active = false;
-    openUsagePrompt({ kind, action: "deactivate", item });
-    return;
-  }
-  if (kind === "category") saveCategoryActive(item, true);
-  else saveSubcategoryActive(item, true);
+const toggleActive = (kind: UsageKind, item: CategoryRecord | BrandRecord, isActive: boolean) => {
+  if (isActive) void saveActive(kind, item, true);
+  else void openUsagePrompt({ kind, action: "deactivate", item });
 };
 
-const saveCategoryActive = async (item: CategoryLikeItem, nextValue: boolean) => {
-  const previousValue = !nextValue;
-  item.is_active = nextValue;
-
-  try {
-    await updateCategory(item.id, { is_active: nextValue });
-    appToast.success("อัปเดตสถานะหมวดหมู่สำเร็จ");
-  } catch (error) {
-    item.is_active = previousValue;
-    console.error("อัปเดตสถานะหมวดหมู่ไม่สำเร็จ:", error);
-    errorMessage.value = appToast.resolveErrorMessage(error, "อัปเดตสถานะหมวดหมู่ไม่สำเร็จ");
-    appToast.error(errorMessage.value);
-  }
-};
-
-const saveSubcategoryActive = async (item: CategoryLikeItem, nextValue: boolean) => {
-  const previousValue = !nextValue;
-  item.is_active = nextValue;
-
-  try {
-    await updateSubcategory(item.id, { is_active: nextValue });
-    appToast.success("อัปเดตสถานะแบรนด์สำเร็จ");
-  } catch (error) {
-    item.is_active = previousValue;
-    console.error("อัปเดตสถานะแบรนด์ไม่สำเร็จ:", error);
-    errorMessage.value = appToast.resolveErrorMessage(error, "อัปเดตสถานะแบรนด์ไม่สำเร็จ");
-    appToast.error(errorMessage.value);
-  }
-};
-
-onMounted(loadPageData);
+onMounted(() => loadPageData());
 </script>
 
 <template>
   <div>
-    <TopbarTeleport to="#rbc-topbar-subtitle">
-      <span>{{ itemCategory.length }} หมวดหมู่ · {{ itemSubCategory.length }} แบรนด์</span>
-    </TopbarTeleport>
+    <TopbarTeleport to="#rbc-topbar-subtitle"><span v-if="status === 'ready'" class="rbc-num">{{ categories.length }} หมวดหมู่ · {{ brands.length }} แบรนด์</span></TopbarTeleport>
     <TopbarTeleport to="#rbc-topbar-actions">
-      <v-btn variant="outlined" color="primary" class="mr-2" prepend-icon="mdi-plus" @click="openCreateSubcategory()">
-        เพิ่มแบรนด์
-      </v-btn>
-      <v-btn class="rbc-btn-primary" prepend-icon="mdi-plus" @click="openCreateCategory()">
-        เพิ่มหมวดหมู่
-      </v-btn>
+      <UiButton variant="primary" icon="mdi-plus" :disabled="status !== 'ready'" @click="formDialog?.open('category', null)">เพิ่มหมวดหมู่</UiButton>
     </TopbarTeleport>
 
-  <div class="pa-5">
-    <ModalCategory
-      v-model="categoryDialog"
-      persistent
-      :title="isCategoryEditMode ? 'แก้ไขหมวดหมู่' : 'เพิ่มหมวดหมู่'"
-      :icon="isCategoryEditMode ? 'mdi-pencil' : 'mdi-tag-plus-outline'"
-    >
-      <template #default>
-        <v-form class="category-form">
-          <form-vee-text-field
-            name="name"
-            label="ชื่อหมวดหมู่ *"
-            hint="ระบบจะสร้างลิงก์หน้าเว็บจากชื่อให้อัตโนมัติ"
-            persistent-hint
-          />
-          <form-vee-text-field
-            name="order"
-            label="ลำดับการแสดงผล"
-            type="number"
-            min="1"
-            :hint="isCategoryEditMode ? 'เลขน้อยแสดงก่อน รายการอื่นจะเลื่อนลำดับให้อัตโนมัติ' : 'เลขน้อยแสดงก่อน เว้นว่างได้ ระบบจะต่อท้ายให้'"
-            persistent-hint
-          />
-          <form-vee-file-input
-            name="image"
-            :label="isCategoryEditMode ? 'รูปภาพหมวดหมู่' : 'รูปภาพหมวดหมู่ *'"
-            :max-size="8000000"
-            :constraint="{ width: 1200, height: 1200, maxSizeKB: 300, label: '1200 x 1200 px' }"
-            :preview-url="isCategoryEditMode ? editCategoryItem?.image_url : undefined"
-          />
-          <SeoPanel v-model:open="seoPanelOpen" subtitle="ไม่ต้องกรอกก็ได้ ระบบจะใช้ชื่อและรูปหมวดหมู่ให้อัตโนมัติ" />
-        </v-form>
-        <div v-if="errorMessage" class="tw:mt-3 tw:rounded-xl tw:border-l-4 tw:border-red-400 tw:bg-red-50 tw:px-4 tw:py-3 tw:text-sm tw:text-red-700">
-          {{ errorMessage }}
-        </div>
-      </template>
-      <template #actions>
-        <v-btn variant="outlined" color="neutral" rounded="lg" :disabled="saving" @click="closeCategoryDialog">ยกเลิก</v-btn>
-        <v-btn class="rbc-btn-primary" :loading="saving" @click="submit()">
-          <v-icon start size="16">mdi-content-save-outline</v-icon>
-          บันทึก
-        </v-btn>
-      </template>
-    </ModalCategory>
-
-    <ModalCategory
-      v-model="subcategoryDialog"
-      persistent
-      :title="isSubcategoryEditMode ? 'แก้ไขแบรนด์' : 'เพิ่มแบรนด์'"
-      :icon="isSubcategoryEditMode ? 'mdi-pencil' : 'mdi-store'"
-    >
-      <template #default>
-        <v-form class="category-form">
-          <form-vee-text-field name="name" label="ชื่อแบรนด์ *" />
-          <form-vee-select
-            name="category_id"
-            label="หมวดหมู่ *"
-            item-title="title"
-            item-value="value"
-            :items="categoryOptions"
-          />
-          <form-vee-text-field
-            name="category_brand_order"
-            label="ลำดับในหมวดหมู่"
-            type="number"
-            min="1"
-            :hint="isSubcategoryEditMode ? 'เลขน้อยแสดงก่อนในรายการแบรนด์ของหมวดหมู่นี้' : 'เลขน้อยแสดงก่อนในรายการแบรนด์ของหมวดหมู่นี้ เว้นว่างได้ ระบบจะต่อท้ายให้'"
-            persistent-hint
-          />
-          <form-vee-file-input
-            name="image"
-            :label="isSubcategoryEditMode ? 'รูปภาพแบรนด์' : 'รูปภาพแบรนด์ *'"
-            :max-size="8000000"
-            :constraint="{ width: 1200, height: 1200, maxSizeKB: 300, label: '1200 x 1200 px' }"
-            :preview-url="isSubcategoryEditMode ? editSubcategoryItem?.image_url : undefined"
-          />
-          <SeoPanel v-model:open="seoPanelOpen" subtitle="ยังไม่ถูกใช้บนหน้าเว็บในตอนนี้ เก็บไว้สำหรับอนาคต" />
-        </v-form>
-        <div v-if="errorMessage" class="tw:mt-3 tw:rounded-xl tw:border-l-4 tw:border-red-400 tw:bg-red-50 tw:px-4 tw:py-3 tw:text-sm tw:text-red-700">
-          {{ errorMessage }}
-        </div>
-      </template>
-      <template #actions>
-        <v-btn variant="outlined" color="neutral" rounded="lg" :disabled="saving" @click="closeSubcategoryDialog">ยกเลิก</v-btn>
-        <v-btn class="rbc-btn-primary" :loading="saving" @click="submit()">
-          <v-icon start size="16">mdi-content-save-outline</v-icon>
-          บันทึก
-        </v-btn>
-      </template>
-    </ModalCategory>
-
-    <LoadError
-      v-if="loadError"
-      class="rbc-card"
-      title="โหลดหมวดหมู่และแบรนด์ไม่สำเร็จ"
-      :message="loadError"
-      :loading="loading"
-      @retry="loadPageData()"
-    />
-
-    <div v-else class="tw:flex tw:flex-col tw:gap-8 tw:mt-2">
-
-      <!-- หมวดหมู่ section -->
-      <div class="rbc-table-section">
-        <div class="rbc-table-section__header">
-          <div class="rbc-table-section__title">
-            <v-icon size="18" color="primary" class="mr-1">mdi-tag-multiple-outline</v-icon>
-            <span class="rbc-section-label">หมวดหมู่</span>
-            <span class="rbc-table-section__count">{{ itemCategory.length }} รายการ</span>
-          </div>
-          <v-text-field
-            v-model="categorySearch"
-            variant="outlined"
-            density="compact"
-            prepend-inner-icon="mdi-magnify"
-            placeholder="ค้นหาหมวดหมู่..."
-            aria-label="ค้นหาหมวดหมู่"
-            hide-details
-            clearable
-            class="rbc-search"
-          />
-        </div>
-
-        <div class="rbc-table-wrap">
-          <v-data-table
-            :headers="headers"
-            :items="itemCategory"
-            :search="categorySearch"
-            :items-per-page="10"
-            :loading="loading"
-            no-data-text="ไม่พบข้อมูลหมวดหมู่"
-            hover
-          >
-            <template #item.image_url="{ item }">
-              <div class="tw:py-1">
-                <v-img
-                  v-if="item.image_url"
-                  :src="item.image_url"
-                  width="52" height="52"
-                  contain
-                  class="rbc-table-thumb"
-                />
-                <div v-else class="rbc-table-thumb--empty">
-                  <v-icon size="20" color="grey-lighten-1">mdi-image-off</v-icon>
-                </div>
-              </div>
-            </template>
-
-            <template #item.name="{ item }">
-              <span class="tw:text-[15px] tw:font-semibold tw:text-slate-800">{{ item.name || "-" }}</span>
-            </template>
-
-            <template #item.slug="{ item }">
-              <code class="tw:rounded tw:bg-slate-100 tw:px-2 tw:py-0.5 tw:text-xs tw:text-slate-500">{{ item.slug || "-" }}</code>
-            </template>
-
-            <template #item.order="{ item }">
-              <span class="tw:text-[14px] tw:font-semibold tw:text-slate-700">{{ item.order ?? "-" }}</span>
-            </template>
-
-            <template #item.updated_at="{ item }">
-              <div class="tw:flex tw:items-center tw:gap-1">
-                <v-icon size="12" color="grey-lighten-1">mdi-clock-outline</v-icon>
-                <span class="tw:whitespace-nowrap tw:text-xs tw:text-slate-500">{{ formatDate(item.updated_at) }}</span>
-              </div>
-            </template>
-
-            <template #item.is_active="{ item }">
-              <div class="tw:flex tw:items-center tw:gap-2">
-                <form-vee-switch
-                  :model-value="Boolean(item.is_active)"
-                  :aria-label="`เปิดใช้งานหมวดหมู่ ${item.name || ''}`"
-                  color="primary"
-                  density="compact"
-                  hide-details
-                  inset
-                  @update:model-value="toggleActive('category', item, Boolean($event))"
-                />
-                <span :class="['tw:text-xs tw:font-semibold', item.is_active ? 'tw:text-emerald-600' : 'tw:text-slate-500']">
-                  {{ item.is_active ? "เปิด" : "ปิด" }}
-                </span>
-              </div>
-            </template>
-
-            <template #item.Action="{ item }">
-              <div class="rbc-table-actions">
-                <v-btn icon variant="text" size="small" color="primary" title="แก้ไข" :aria-label="`แก้ไขหมวดหมู่ ${item.name || ''}`" @click="toggleCategoryEdit(item)">
-                  <v-icon size="16">mdi-pencil</v-icon>
-                </v-btn>
-                <v-btn icon variant="text" size="small" color="error" title="ลบ" :aria-label="`ลบหมวดหมู่ ${item.name || ''}`" @click="confirmCategoryDelete(item)">
-                  <v-icon size="16">mdi-delete</v-icon>
-                </v-btn>
-              </div>
-            </template>
-          </v-data-table>
-        </div>
-      </div>
-
-      <!-- แบรนด์ section -->
-      <div class="rbc-table-section">
-        <div class="rbc-table-section__header">
-          <div class="rbc-table-section__title">
-            <v-icon size="18" color="primary" class="mr-1">mdi-store-outline</v-icon>
-            <span class="rbc-section-label">แบรนด์</span>
-            <span class="rbc-table-section__count">{{ itemSubCategory.length }} รายการ</span>
-          </div>
-          <v-text-field
-            v-model="brandSearch"
-            variant="outlined"
-            density="compact"
-            prepend-inner-icon="mdi-magnify"
-            placeholder="ค้นหาแบรนด์..."
-            aria-label="ค้นหาแบรนด์"
-            hide-details
-            clearable
-            class="rbc-search"
-          />
-        </div>
-
-        <div class="rbc-table-wrap">
-          <v-data-table
-            :headers="subcategoryHeaders"
-            :items="itemSubCategory"
-            :search="brandSearch"
-            :items-per-page="10"
-            :loading="loading"
-            no-data-text="ไม่พบข้อมูลแบรนด์"
-            hover
-          >
-            <template #item.image_url="{ item }">
-              <div class="tw:py-1">
-                <v-img
-                  v-if="item.image_url"
-                  :src="item.image_url"
-                  width="52" height="52"
-                  contain
-                  class="rbc-table-thumb"
-                />
-                <div v-else class="rbc-table-thumb--empty">
-                  <v-icon size="20" color="grey-lighten-1">mdi-image-off</v-icon>
-                </div>
-              </div>
-            </template>
-
-            <template #item.name="{ item }">
-              <span class="tw:text-[15px] tw:font-semibold tw:text-slate-800">{{ item.name || "-" }}</span>
-            </template>
-
-            <template #item.slug="{ item }">
-              <code class="tw:rounded tw:bg-slate-100 tw:px-2 tw:py-0.5 tw:text-xs tw:text-slate-500">{{ item.slug || "-" }}</code>
-            </template>
-
-            <template #item.category_name="{ item }">
-              <span class="tw:text-[15px] tw:font-semibold tw:text-slate-800">{{ item.category_name || "-" }}</span>
-            </template>
-
-            <template #item.category_brand_order="{ item }">
-              <span class="tw:text-[14px] tw:font-semibold tw:text-slate-700">{{ item.category_brand_order ?? "-" }}</span>
-            </template>
-
-            <template #item.updated_at="{ item }">
-              <div class="tw:flex tw:items-center tw:gap-1">
-                <v-icon size="12" color="grey-lighten-1">mdi-clock-outline</v-icon>
-                <span class="tw:whitespace-nowrap tw:text-xs tw:text-slate-500">{{ formatDate(item.updated_at) }}</span>
-              </div>
-            </template>
-
-            <template #item.is_active="{ item }">
-              <div class="tw:flex tw:items-center tw:gap-2">
-                <form-vee-switch
-                  :model-value="Boolean(item.is_active)"
-                  :aria-label="`เปิดใช้งานแบรนด์ ${item.name || ''}`"
-                  color="primary"
-                  density="compact"
-                  hide-details
-                  inset
-                  @update:model-value="toggleActive('brand', item, Boolean($event))"
-                />
-                <span :class="['tw:text-xs tw:font-semibold', item.is_active ? 'tw:text-emerald-600' : 'tw:text-slate-500']">
-                  {{ item.is_active ? "เปิด" : "ปิด" }}
-                </span>
-              </div>
-            </template>
-
-            <template #item.Action="{ item }">
-              <div class="rbc-table-actions">
-                <v-btn icon variant="text" size="small" color="primary" title="แก้ไข" :aria-label="`แก้ไขแบรนด์ ${item.name || ''}`" @click="toggleSubcategoryEdit(item)">
-                  <v-icon size="16">mdi-pencil</v-icon>
-                </v-btn>
-                <v-btn icon variant="text" size="small" color="error" title="ลบ" :aria-label="`ลบแบรนด์ ${item.name || ''}`" @click="confirmSubcategoryDelete(item)">
-                  <v-icon size="16">mdi-delete</v-icon>
-                </v-btn>
-              </div>
-            </template>
-          </v-data-table>
-        </div>
-      </div>
-
+    <div v-if="status === 'error'" class="rbc-card">
+      <LoadError title="โหลดหมวดหมู่และแบรนด์ไม่สำเร็จ" :message="loadError" @retry="loadPageData()" />
+    </div>
+    <div v-else-if="status === 'ready' && !categories.length && !brands.length" class="rbc-card">
+      <UiEmpty icon="mdi-tag-multiple-outline" title="ยังไม่มีหมวดหมู่" text="เพิ่มหมวดหมู่ก่อน แล้วจึงเพิ่มแบรนด์ในหมวดนั้น สินค้าทุกชิ้นต้องมีหมวดหมู่และแบรนด์">
+        <UiButton variant="primary" icon="mdi-plus" @click="formDialog?.open('category', null)">เพิ่มหมวดหมู่</UiButton>
+      </UiEmpty>
     </div>
 
-  </div>
+    <template v-else>
+      <UiField v-if="status === 'ready'" v-slot="{ id }" class="phone-select" label="หมวดหมู่">
+        <select :id="id" class="rbc-select" :value="selectedId" @change="select(($event.target as HTMLSelectElement).value)">
+          <option :value="ALL">แบรนด์ทั้งหมด ({{ brands.length }})</option>
+          <option v-for="category in categories" :key="category.id" :value="category.id">{{ category.name }} ({{ brandCounts.get(category.id) ?? 0 }} แบรนด์){{ category.is_active ? "" : " · ปิดอยู่" }}</option>
+        </select>
+      </UiField>
 
-  <ConfirmDialog
-    :model-value="usageDialogOpen"
-    :title="usageCopy.title"
-    :confirm-label="usageCopy.confirmLabel"
-    :icon="usageCopy.icon"
-    :loading="usageSubmitting"
-    @confirm="runUsageAction()"
-    @cancel="closeUsagePrompt()"
-  >
-    <div role="status"><strong>{{ usageText }}</strong></div>
-    <div>{{ usageCopy.effect }}</div>
-  </ConfirmDialog>
+      <div class="layout">
+        <nav class="rbc-card list" aria-label="หมวดหมู่">
+          <div class="rbc-card__head list__head"><h2 class="rbc-card__title">หมวดหมู่</h2><span v-if="status === 'ready'" class="rbc-hint rbc-num push">{{ categories.length }} รายการ</span></div>
+          <div v-if="status === 'loading'" class="skeleton" aria-busy="true"><div v-for="index in 5" :key="index" class="rbc-sk" style="height: 40px" /></div>
+          <template v-else>
+            <div class="list__search rbc-inwrap"><v-icon icon="mdi-magnify" size="18" /><input v-model="categorySearch" class="rbc-input" type="search" placeholder="ค้นหาหมวดหมู่" aria-label="ค้นหาหมวดหมู่"></div>
+            <ul>
+              <li v-if="!categorySearch.trim()">
+                <button type="button" class="item" :aria-current="isAll || undefined" @click="select(ALL)">
+                  <EntityThumb icon="mdi-layers-outline" />
+                  <span class="item__text"><b>แบรนด์ทั้งหมด</b><small>ดูทุกแบรนด์และหมวดที่อยู่</small></span>
+                  <small class="rbc-num">{{ brands.length }}</small>
+                </button>
+              </li>
+              <li v-for="category in visibleCategories" :key="category.id">
+                <button type="button" :class="['item', !category.is_active && 'item--off']" :aria-current="category.id === selectedId || undefined" @click="select(category.id)">
+                  <EntityThumb :src="category.image_url" :name="category.name" />
+                  <span class="item__text"><b :title="category.name">{{ category.name }}</b><small class="rbc-num">ลำดับ {{ category.order ?? "–" }} · {{ brandCounts.get(category.id) ?? 0 }} แบรนด์</small></span>
+                  <span v-if="!category.is_active" class="rbc-badge rbc-badge--sold rbc-badge--plain">ปิดอยู่</span>
+                </button>
+              </li>
+              <li v-if="!visibleCategories.length && categorySearch.trim()" class="list__none">ไม่พบหมวดหมู่ "{{ categorySearch.trim() }}"</li>
+            </ul>
+          </template>
+        </nav>
 
+        <section class="rbc-card">
+          <div v-if="status === 'loading'" class="skeleton" aria-busy="true"><div v-for="size in [60, 95, 90, 95, 88]" :key="size" class="rbc-sk" :style="{ width: `${size}%`, height: '28px' }" /></div>
+          <template v-else>
+            <div class="head">
+              <template v-if="selected">
+                <EntityThumb :src="selected.image_url" :name="selected.name" :size="48" />
+                <div class="head__text">
+                  <h2>{{ selected.name }}</h2>
+                  <p class="rbc-num">/{{ selected.slug }} · ลำดับ {{ selected.order ?? "–" }} · อัปเดตล่าสุด {{ formatDateShort(selected.updated_at) }}<template v-if="productCounts[selected.id] !== undefined"> · สินค้า {{ formatMoney(productCounts[selected.id]) }} รายการ</template></p>
+                </div>
+                <div class="head__actions">
+                  <UiSwitch :model-value="Boolean(selected.is_active)" on-text="เปิดใช้งาน" off-text="ปิดอยู่" :label="`เปิดใช้งานหมวดหมู่ ${selected.name}`" :disabled="savingId === selected.id" @update:model-value="toggleActive('category', selected, $event)" />
+                  <UiButton size="sm" icon="mdi-pencil-outline" @click="formDialog?.open('category', selected)">แก้ไขหมวดหมู่</UiButton>
+                  <UiButton class="delete" size="sm" variant="ghost" icon-only icon="mdi-trash-can-outline" :aria-label="`ลบหมวดหมู่ ${selected.name}`" @click="openUsagePrompt({ kind: 'category', action: 'delete', item: selected })" />
+                </div>
+              </template>
+              <template v-else>
+                <EntityThumb icon="mdi-layers-outline" :size="48" />
+                <div class="head__text"><h2>แบรนด์ทั้งหมด</h2><p>แบรนด์หนึ่งอยู่ได้หลายหมวดหมู่ ชื่อเดียวกันอาจเป็นคนละรายการ ดูที่หมวดหมู่ของแต่ละแถว</p></div>
+              </template>
+            </div>
+
+            <div class="tools">
+              <h3>{{ isAll ? "แบรนด์" : "แบรนด์ในหมวดนี้" }} <span class="rbc-num">{{ rows.length }}</span></h3>
+              <div v-if="rows.length" class="tools__search rbc-inwrap"><v-icon icon="mdi-magnify" size="18" /><input v-model="brandSearch" class="rbc-input" type="search" placeholder="ค้นหาแบรนด์" aria-label="ค้นหาแบรนด์"></div>
+              <UiButton v-if="rows.length && categories.length" icon="mdi-plus" @click="addBrand">{{ isAll ? "เพิ่มแบรนด์" : "เพิ่มแบรนด์ในหมวดนี้" }}</UiButton>
+            </div>
+
+            <UiEmpty v-if="!rows.length" :title="isAll ? 'ยังไม่มีแบรนด์' : 'หมวดนี้ยังไม่มีแบรนด์'" text="สินค้าในหมวดจะเลือกแบรนด์ไม่ได้จนกว่าจะเพิ่มแบรนด์อย่างน้อย 1 รายการ">
+              <UiButton v-if="categories.length" variant="primary" icon="mdi-plus" @click="addBrand">{{ isAll ? "เพิ่มแบรนด์" : "เพิ่มแบรนด์ในหมวดนี้" }}</UiButton>
+            </UiEmpty>
+            <UiEmpty v-else-if="!visibleRows.length" :title="`ไม่พบแบรนด์ &quot;${brandSearch.trim()}&quot;`" :text="isAll ? 'ลองค้นด้วยคำอื่น' : 'ลองค้นด้วยคำอื่น หรือดูในแบรนด์ทั้งหมด'">
+              <UiButton @click="brandSearch = ''">ล้างคำค้นหา</UiButton>
+            </UiEmpty>
+            <table v-else class="rbc-t brands">
+              <thead>
+                <tr><th v-if="!isAll" scope="col">ลำดับ</th><th scope="col">แบรนด์</th><th scope="col" class="col-wide">ลิงก์หน้าเว็บ</th><th scope="col">{{ isAll ? "อยู่ในหมวดหมู่" : "อยู่ในหมวดอื่นด้วย" }}</th><th scope="col" class="col-wide">อัปเดตล่าสุด</th><th scope="col">สถานะ</th><th scope="col"><span class="rbc-sr">จัดการ</span></th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in visibleRows" :key="row.link && !isAll ? row.link.id : row.brand.id">
+                  <td v-if="!isAll" class="cell-order rbc-num"><span class="cell-label">ลำดับ </span>{{ row.link?.order ?? "–" }}</td>
+                  <td class="cell-name"><div><EntityThumb round :src="row.brand.image_url" :name="row.brand.name" :size="34" /><b :title="row.brand.name">{{ row.brand.name }}</b></div></td>
+                  <td class="col-wide rbc-muted">{{ row.brand.slug }}</td>
+                  <td class="cell-categories"><span v-if="row.otherCategories.length" class="tags"><span v-for="name in row.otherCategories" :key="name">{{ name }}</span></span><span v-else class="rbc-muted cell-none">{{ isAll ? "ไม่มีหมวดหมู่" : "–" }}</span></td>
+                  <td class="col-wide rbc-muted rbc-num">{{ formatDateShort(row.brand.updated_at) }}</td>
+                  <td class="cell-status">
+                    <UiSwitch :model-value="Boolean(row.brand.is_active)" on-text="เปิด" off-text="ปิด" :label="`เปิดใช้งานแบรนด์ ${row.brand.name}`" :disabled="savingId === row.brand.id" @update:model-value="toggleActive('brand', row.brand, $event)" />
+                    <small v-if="!isAll && row.brand.is_active && row.link?.is_active === false" class="rbc-hint">ปิดเฉพาะหมวดนี้</small>
+                  </td>
+                  <td class="cell-actions"><div>
+                    <UiButton size="sm" variant="ghost" icon-only icon="mdi-pencil-outline" :aria-label="`แก้ไขแบรนด์ ${row.brand.name}`" @click="editBrand(row)" />
+                    <UiButton class="delete" size="sm" variant="ghost" icon-only icon="mdi-trash-can-outline" :aria-label="`ลบแบรนด์ ${row.brand.name}`" @click="openUsagePrompt({ kind: 'brand', action: 'delete', item: row.brand })" />
+                  </div></td>
+                </tr>
+              </tbody>
+            </table>
+          </template>
+        </section>
+      </div>
+    </template>
+
+    <EntityFormDialog ref="formDialog" :categories="categories" @saved="onSaved" />
+    <ConfirmDialog :model-value="usageOpen" :title="usageCopy.title" :confirm-label="usageCopy.confirmLabel" :loading="usageSubmitting" @confirm="runUsageAction" @cancel="closeUsagePrompt">
+      <UiNotice :tone="usageTone">{{ usageText }}</UiNotice>
+      <p class="usage-effect">{{ usageCopy.effect }}</p>
+    </ConfirmDialog>
   </div>
 </template>
 
 <style scoped>
-.category-form {
-  display: grid;
-  gap: 16px;
-  padding-bottom: 12px;
+.layout { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 16px; align-items: start; }
+.push { margin-left: auto; }
+.skeleton { display: grid; gap: 14px; padding: 20px; }
+.phone-select { display: none; }
+
+.list__head { padding: 12px 16px; }
+.list__search { margin: 10px 12px 0; }
+.list ul { display: grid; gap: 2px; margin: 0; padding: 6px; list-style: none; }
+.list__none { padding: 20px 12px; color: var(--rbc-ink-3); text-align: center; overflow-wrap: anywhere; }
+.item { position: relative; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 10px; align-items: center; width: 100%; min-height: 56px; padding: 8px 10px; border: 0; border-radius: var(--rbc-r-md); background: none; text-align: left; cursor: pointer; }
+.item:hover { background: var(--rbc-surface-2); }
+.item[aria-current="true"] { background: var(--rbc-accent-tint); }
+.item[aria-current="true"]::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--rbc-accent); }
+.item b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; line-height: 1.4; }
+.item small { font-size: 12.5px; color: var(--rbc-ink-3); }
+.item--off b { color: var(--rbc-ink-2); }
+.item__text { min-width: 0; }
+
+.head { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 16px 20px; border-bottom: 1px solid var(--rbc-line); }
+.head__text { flex: 1 1 240px; min-width: 0; }
+.head h2 { font-size: 18px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.head p { font-size: 13px; color: var(--rbc-ink-3); overflow-wrap: anywhere; }
+.head__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.delete { color: var(--rbc-danger-text); }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 20px; }
+.tools h3 { margin-right: auto; font-size: 14px; font-weight: 600; }
+.tools h3 span { font-weight: 400; color: var(--rbc-ink-3); }
+.tools__search { flex: 1; min-width: 180px; max-width: 280px; }
+
+.cell-order { width: 56px; color: var(--rbc-ink-2); }
+.cell-label { display: none; }
+.cell-name > div { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.cell-name b { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.cell-status small { display: block; white-space: nowrap; }
+.cell-actions > div { display: flex; justify-content: flex-end; }
+.tags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.tags span { padding: 1px 7px; border-radius: var(--rbc-r-sm); background: var(--rbc-surface-3); color: var(--rbc-ink-2); font-size: 12px; }
+.usage-effect { margin-top: 14px; }
+
+@media (max-width: 1100px) {
+  .layout { grid-template-columns: 260px minmax(0, 1fr); }
+  .col-wide { display: none; }
+  .cell-name b { max-width: 150px; }
+}
+@media (max-width: 720px) {
+  .phone-select { display: grid; margin-bottom: 12px; }
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .list { display: none; }
+  .head, .tools { padding: 12px 14px; }
+  .head__actions { width: 100%; }
+  .head__actions > :first-child { margin-right: auto; }
+  .tools__search { order: 3; flex: 1 0 100%; max-width: none; }
+  /* แถวตารางกลายเป็นการ์ด: ชื่อกับลำดับอยู่บน หมวดอื่นอยู่กลาง สวิตช์กับปุ่มอยู่ล่าง */
+  .brands, .brands tbody { display: block; }
+  .brands thead { display: none; }
+  .brands tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 12px 8px 6px 14px; border-top: 1px solid var(--rbc-line); }
+  .brands .col-wide { display: none; }
+  .brands td { padding: 0; border: 0; background: none; }
+  .cell-name { order: 1; min-width: 0; }
+  .cell-name b { max-width: none; }
+  .brands .cell-order { order: 2; width: auto; padding-right: 6px; font-size: 12.5px; }
+  .cell-label { display: inline; }
+  .cell-categories { order: 3; grid-column: 1 / -1; }
+  .cell-categories:has(.cell-none) { display: none; }
+  .cell-status { order: 4; }
+  .cell-actions { order: 5; }
 }
 </style>
