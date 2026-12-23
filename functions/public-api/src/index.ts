@@ -2,7 +2,7 @@ import type { Firestore } from "firebase-admin/firestore";
 import { onRequest } from "firebase-functions/v2/https";
 import { setGlobalOptions } from "firebase-functions/v2/options";
 import { getDbForDatabase } from "./lib/admin.js";
-import { createHttpError, methodNotAllowed, notFound, sendJson, sendNoContent } from "./lib/http.js";
+import { badRequest, createHttpError, methodNotAllowed, notFound, sendJson, sendNoContent } from "./lib/http.js";
 import {
   getCategoryBySlugRoute,
   getCategoryBrandsRoute,
@@ -46,9 +46,24 @@ function normalizePath(pathname: string) {
   return pathname.replace(/\/+$/, "") || "/";
 }
 
+function parsePathname(requestUrl: string) {
+  // A leading "//" is read as a host name by the URL parser.
+  if (/^[/\\]{2}/.test(requestUrl)) throw badRequest("Malformed URL");
+  try {
+    return normalizePath(new URL(requestUrl, "https://public-api.local").pathname);
+  } catch {
+    throw badRequest("Malformed URL");
+  }
+}
+
 function matchPath(pathname: string, pattern: RegExp) {
   const matched = pathname.match(pattern);
-  return matched ? matched.slice(1).map(decodeURIComponent) : null;
+  if (!matched) return null;
+  try {
+    return matched.slice(1).map(decodeURIComponent);
+  } catch {
+    throw badRequest("Malformed URL");
+  }
 }
 
 function createPublicApiHandler(environment: ApiEnvironment, db: Firestore) {
@@ -62,7 +77,7 @@ function createPublicApiHandler(environment: ApiEnvironment, db: Firestore) {
 
       if (req.method !== "GET" && req.method !== "HEAD") throw methodNotAllowed();
 
-      const pathname = normalizePath(new URL(req.url, "https://public-api.local").pathname);
+      const pathname = parsePathname(req.url);
 
       if (pathname === "/api/health") {
         return sendJson(

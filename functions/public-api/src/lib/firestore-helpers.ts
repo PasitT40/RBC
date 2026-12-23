@@ -11,21 +11,21 @@ export async function resolveActiveCategoryBySlug(db: Firestore, slug: string) {
   return doc;
 }
 
-export async function resolveActiveBrandBySlug(db: Firestore, slug: string) {
-  const snap = await db.collection("brands").where("slug", "==", slug).limit(1).get();
-  const doc = snap.docs[0];
-  if (!doc) throw notFound("Brand not found");
-  if (doc.get("is_active") !== true) throw notFound("Brand not found");
-  return doc;
+/**
+ * Each category can own its own brand document with the same slug, so a slug may resolve to several brands.
+ */
+export async function resolveActiveBrandIdsBySlug(db: Firestore, slug: string): Promise<string[]> {
+  const snap = await db.collection("brands").where("slug", "==", slug).get();
+  const brandIds = snap.docs.filter((doc) => doc.get("is_active") === true).map((doc) => doc.id);
+  if (!brandIds.length) throw notFound("Brand not found");
+  return brandIds;
 }
 
-export async function assertActiveCategoryBrandMapping(db: Firestore, categoryId: string, brandId: string) {
-  const mappingRef = db.collection("category_brands").doc(`${categoryId}__${brandId}`);
-  const mappingSnap = await mappingRef.get();
-  if (!mappingSnap.exists || mappingSnap.get("is_active") !== true) {
-    throw notFound("Category-brand mapping not found");
-  }
-  return mappingSnap;
+export async function filterBrandIdsMappedToCategory(db: Firestore, categoryId: string, brandIds: string[]): Promise<string[]> {
+  const mappings = await Promise.all(
+    brandIds.map((brandId) => db.collection("category_brands").doc(`${categoryId}__${brandId}`).get())
+  );
+  return brandIds.filter((_, index) => mappings[index].exists && mappings[index].get("is_active") === true);
 }
 
 export async function getDocsByIds(

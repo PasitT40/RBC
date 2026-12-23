@@ -46,6 +46,8 @@ runtime `FIRESTORE_DATABASE_ID` value during deploy.
 
 - `GET /api/health`
 - `GET /api/search`
+- `GET /api/brands`
+- `GET /api/settings/site`
 - `GET /api/products`
 - `GET /api/products/:slug`
 - `GET /api/categories`

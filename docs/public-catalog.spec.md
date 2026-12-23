@@ -22,20 +22,13 @@ It keeps the existing data model and only adds the minimum production-grade cont
 ### A product is public only when all conditions are true
 - `show == true`
 - `is_deleted == false`
-- `status == "ACTIVE"`
+- `status` is `ACTIVE`, `RESERVED` or `SOLD`
 
 ### A product must not appear publicly when any condition is true
 - `show == false`
 - `is_deleted == true`
-- `status == "RESERVED"`
-- `status == "SOLD"`
 
-Reasoning:
-- this matches the current backoffice intent
-- it avoids exposing unavailable inventory as if it were purchasable
-- it keeps the public site simple and predictable
-
-If the business later wants to show sold or reserved items, that should be introduced as an explicit display policy rather than inferred from the current model.
+Lists and product detail include reserved and sold products, marked by `availability_status`, so the storefront can show them as unavailable. Search returns only `ACTIVE` products.
 
 ## Public routes
 
@@ -62,7 +55,7 @@ Resolve a product by:
 - `slug == :slug`
 - `show == true`
 - `is_deleted == false`
-- `status == "ACTIVE"`
+- `status in ["ACTIVE", "RESERVED", "SOLD"]`
 
 Expected result:
 - exactly one visible product
@@ -80,7 +73,7 @@ Then load products by:
 - `category_id == category.id`
 - `show == true`
 - `is_deleted == false`
-- `status == "ACTIVE"`
+- `status in ["ACTIVE", "RESERVED", "SOLD"]`
 
 ### Category + brand page
 Resolve category and brand from slugs, then verify the mapping exists in `category_brands`
@@ -90,7 +83,7 @@ Then load products by:
 - `brand_id == brand.id`
 - `show == true`
 - `is_deleted == false`
-- `status == "ACTIVE"`
+- `status in ["ACTIVE", "RESERVED", "SOLD"]`
 
 ## Public query contracts
 
@@ -98,7 +91,7 @@ Then load products by:
 Base listing query:
 - `show == true`
 - `is_deleted == false`
-- `status == "ACTIVE"`
+- `status in ["ACTIVE", "RESERVED", "SOLD"]`
 
 Recommended default sort:
 - `updated_at desc`
@@ -127,6 +120,8 @@ Supported public sorts should be kept minimal at launch:
 - `updated_at desc`
 - `sell_price asc`
 - `sell_price desc`
+- `condition asc`
+- `condition desc`
 
 Do not expose many sorts unless they are backed by real UX need and Firestore indexes.
 
@@ -134,15 +129,17 @@ Do not expose many sorts unless they are backed by real UX need and Firestore in
 
 Recommended launch filters:
 - category
-- brand within category
+- brand, within a category or across all categories
+- availability
 - price range
+- condition (`0` to `5`)
 
 Price-range implementation note:
 - when a price range is used, order by `sell_price`
+- a condition filter orders by `condition`, and cannot be combined with a price range
 - if a client explicitly combines price range with `updated_at desc`, return `400 Bad Request` instead of letting Firestore raise a runtime query error
 
 Optional later filters:
-- condition
 - shutter range
 
 Production note:
@@ -161,7 +158,7 @@ Every public listing card should have at least:
 
 Optional but recommended:
 - `condition`
-- short availability badge if business later chooses to expose non-active states
+- `availability_status`, for a reserved or sold badge
 
 ## Product detail contract
 
@@ -177,6 +174,8 @@ Every public detail page should have at least:
 - `shutter`
 - `defect_detail`
 - `free_gift_detail`
+- `tiktok_url`
+- `availability_status`
 
 Presentation rules:
 - `cover_image` is the primary hero image
@@ -205,7 +204,7 @@ SEO fields are now part of the official schema as optional fields.
 ### Fallback rules
 - product:
   - `seo_title ?? name`
-  - `seo_description ?? generated summary from category_name, brand_name, condition, shutter, and defect_detail`
+  - `seo_description ?? generated summary from name, condition, shutter, and defect_detail`
   - `seo_image ?? cover_image`
 - category:
   - `seo_title ?? name`
@@ -286,7 +285,9 @@ Because inventory changes matter, the public catalog should prefer freshness ove
 For launch:
 - `/api/search` uses derived `products.search_keywords[]` and `products.search_text`
 - search is case-insensitive and can match any word in `sku`, `name`, `slug`, `category_name`, or `brand_name`
-- multi-word queries require every normalized query term to match after candidate lookup
+- multi-word queries require every normalized query term to match
+- reserved and sold products are not searchable
+- Thai vowels and tone marks are part of the word
 
 For later:
 - move full-text search to a dedicated search system
@@ -316,9 +317,7 @@ Return not found when:
 - product slug does not resolve to a public-visible product
 
 ### 410 or redirect policy
-For later, the business may choose to distinguish:
-- deleted or unpublished products
-- sold or reserved products
+For later, the business may choose to answer differently for deleted or unpublished products.
 
 At launch, returning a normal 404 is acceptable and simpler.
 
@@ -342,7 +341,7 @@ Before shipping the public website, verify:
 - every public product has at least one image
 - required Firestore indexes exist
 - server/API layer enforces public visibility rules consistently
-- 404 behavior is implemented for hidden, deleted, reserved, and sold products
+- 404 behavior is implemented for hidden and deleted products
 
 ## Minimal schema changes recommended for production
 

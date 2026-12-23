@@ -31,6 +31,7 @@ Public API responses derive from:
 - `categories`
 - `brands`
 - `category_brands`
+- `settings/site`
 
 Public API responses must not depend on:
 
@@ -46,9 +47,28 @@ A product is public-visible only when all conditions are true:
 
 - `show == true`
 - `is_deleted == false`
-- `status == "ACTIVE"`
+- `status` is `ACTIVE`, `RESERVED` or `SOLD`
 
-At launch, hidden, deleted, reserved, and sold products all resolve as `404 Not Found` on public detail routes.
+Which statuses each endpoint returns:
+
+| Endpoint | ACTIVE | RESERVED | SOLD |
+| --- | --- | --- | --- |
+| `GET /api/products`, `GET /api/categories/:categorySlug/:brandSlug/products` | yes | yes | yes |
+| `GET /api/products/:slug` | yes | yes | yes |
+| `GET /api/search` | yes | no | no |
+
+Clients tell them apart with `availability_status`, and can narrow lists with the `availability` parameter.
+
+Hidden and soft-deleted products never appear in any endpoint, and their detail route returns `404 Not Found`.
+A document without the `is_deleted` field is treated as not visible.
+
+### Availability
+
+| `products.status` | `availability_status` | `availability` parameter |
+| --- | --- | --- |
+| `ACTIVE` | `available` | `available` |
+| `RESERVED` | `reserved` | `reserved` |
+| `SOLD` | `sold` | `sold` |
 
 ## Public-safe field policy
 
@@ -126,10 +146,17 @@ Used by product listing endpoints.
   },
   "sell_price": 12900,
   "cover_image": "https://storage.googleapis.com/example/products/product_123/cover.webp",
-  "condition": 85,
+  "condition": 4.5,
+  "availability_status": "available",
   "updated_at": "2026-04-07T09:30:00.000Z"
 }
 ```
+
+Field notes:
+
+- `condition` is a number from `0` to `5` in steps of `0.5`. It is `null` when the stored value is not a number (older products hold text such as `GOOD`).
+- `sell_price`, `sku`, `cover_image`, `condition` and `updated_at` can be `null`.
+- `availability_status` is `available`, `reserved` or `sold`.
 
 ### Product detail
 
@@ -157,18 +184,26 @@ Used by product detail endpoints.
     "https://storage.googleapis.com/example/products/product_123/cover.webp",
     "https://storage.googleapis.com/example/products/product_123/detail-2.webp"
   ],
-  "condition": 85,
-  "shutter": 12450,
+  "condition": 4.5,
+  "availability_status": "available",
+  "shutter": "12450",
   "defect_detail": "มีรอยใช้งานเล็กน้อยที่มุมล่าง",
   "free_gift_detail": "สายคล้อง + ถ่าน",
+  "tiktok_url": "https://www.tiktok.com/@example/video/123",
   "seo": {
     "title": "Canon AE-1 Program",
-    "description": "Canon AE-1 Program สภาพ 85 ชัตเตอร์ 12450 มีรอยใช้งานเล็กน้อยที่มุมล่าง",
+    "description": "Canon AE-1 Program สภาพ 4.5 ชัตเตอร์ 12450 มีรอยใช้งานเล็กน้อยที่มุมล่าง",
     "image": "https://storage.googleapis.com/example/products/product_123/cover.webp"
   },
   "updated_at": "2026-04-07T09:30:00.000Z"
 }
 ```
+
+Field notes, in addition to the product card:
+
+- `shutter` is a string, because it can hold free text.
+- `shutter`, `defect_detail`, `free_gift_detail` and `tiktok_url` are `null` when blank.
+- `tiktok_url` is the product's TikTok link, as entered in the backoffice.
 
 ### Category summary
 
@@ -229,7 +264,12 @@ Returns active public-visible product cards matching a search query.
 - Search terms are matched against derived product search fields: `sku`, `name`, `slug`, `category_name`, and `brand_name`.
 - Matching is case-insensitive.
 - Matching is not limited to the beginning of the full product name. For example, `powershot` can match `Canon PowerShot G7X`.
-- Multi-word queries require every normalized query term to match after candidate lookup.
+- Multi-word queries require every normalized query term to match.
+- For a multi-word query the API counts how many products match each term and reads the products of the rarest one first, up to 300. If that does not fill the page, or the count fails, it also reads up to 100 products matching any term.
+- A single-word query reads up to 100 matching products, so a very common word may not return every match.
+- Letters, numbers and combining marks are kept, so Thai vowels and tone marks are part of the word. Words inside a Thai phrase are found too, for example `ฟิล์ม` in `กล้องฟิล์ม`.
+- If a query has Thai vowel or tone marks and the page is not full, the API also reads products by the older keywords, which dropped those marks. This finds products whose `search_keywords` have not been rebuilt. Only when nothing matches exactly are differences in these marks ignored.
+- Reserved and sold products are not returned.
 - The response is not paginated; clients should use `limit` for autocomplete-style result counts.
 
 ### Success response example
@@ -287,31 +327,49 @@ Returns a paginated list of public-visible products.
     - `updated_at_desc`
     - `sell_price_asc`
     - `sell_price_desc`
+    - `condition_asc`
+    - `condition_desc`
+- `availability`
+  - optional
+  - `available`, `reserved` or `sold`
+  - default: all three
 - `limit`
   - optional
   - integer
-  - recommended default: `24`
-  - recommended max: `60`
+  - default: `24`
+  - max: `60`; larger values are reduced to `60`
 - `cursor`
   - optional
   - opaque pagination cursor issued by the API
-- `minPrice`
+  - use it with the same `sort` and filters that produced it
+- `minPrice`, `maxPrice`
   - optional
-  - integer
-- `maxPrice`
+  - number, `0` or more
+- `minCondition`, `maxCondition`
   - optional
-  - integer
+  - number from `0` to `5`
 
-Price-range note:
-- if `minPrice` or `maxPrice` is present and `sort` is omitted, the API may default to `sell_price_asc`
-- `sort=updated_at_desc` with a price range should return `400 Bad Request` rather than relying on a Firestore query shape that cannot be indexed correctly
+Sort and filter rules:
+
+- the default sort is `updated_at_desc`, `sell_price_asc` with a price filter, and `condition_asc` with a condition filter
+- a price filter only works with `sell_price_asc` or `sell_price_desc`
+- a condition filter only works with `condition_asc` or `condition_desc`
+- price and condition filters cannot be combined
+- any other combination returns `400 Bad Request`
+- condition filters skip products whose stored condition is not a number
+
+Paging rules:
+
+- request the next page with `next_cursor` until `has_more` is `false`
+- each product appears once, provided products do not change between requests
 
 ### Semantics
 
 - Always apply the central product visibility rule.
 - If `category` is present, resolve by `categories.slug` and require `is_active == true`.
-- If `brand` is present, `category` must also be present.
-- If both `category` and `brand` are present, verify active membership through `category_brands`.
+- `brand` works with or without `category`.
+- Several categories can each have their own brand document with the same slug. With `category`, the API uses the active brand mapped to that category in `category_brands`. Without it, the list covers every active brand with that slug.
+- If both are present and no active mapping exists, return `404`.
 - Do not derive category-brand membership directly from `products`.
 
 ### Success response example
@@ -336,7 +394,8 @@ Price-range note:
       },
       "sell_price": 12900,
       "cover_image": "https://storage.googleapis.com/example/products/product_123/cover.webp",
-      "condition": 85,
+      "condition": 4.5,
+      "availability_status": "available",
       "updated_at": "2026-04-07T09:30:00.000Z"
     },
     {
@@ -356,7 +415,8 @@ Price-range note:
       },
       "sell_price": 14500,
       "cover_image": "https://storage.googleapis.com/example/products/product_456/cover.webp",
-      "condition": 88,
+      "condition": 4,
+      "availability_status": "available",
       "updated_at": "2026-04-06T14:00:00.000Z"
     }
   ],
@@ -370,7 +430,9 @@ Price-range note:
 - `400 Bad Request`
   - invalid `sort`
   - invalid numeric query parameters
-  - `brand` provided without `category`
+  - invalid `availability`
+  - a sort and filter combination that is not supported
+  - malformed `cursor`, or a cursor issued for another sort
 - `404 Not Found`
   - category slug not found
   - brand slug not found inside the given category
@@ -384,6 +446,8 @@ Returns one public-visible product detail.
 - Resolve by `products.slug`.
 - Apply the central product visibility rule after reading the product.
 - If no matching public-visible product exists, return `404`.
+- Hidden or deleted products with the same slug do not affect the result.
+- Reserved and sold products are returned with their `availability_status`.
 
 ### Success response example
 
@@ -410,13 +474,15 @@ Returns one public-visible product detail.
       "https://storage.googleapis.com/example/products/product_123/cover.webp",
       "https://storage.googleapis.com/example/products/product_123/detail-2.webp"
     ],
-    "condition": 85,
-    "shutter": 12450,
+    "condition": 4.5,
+    "availability_status": "available",
+    "shutter": "12450",
     "defect_detail": "มีรอยใช้งานเล็กน้อยที่มุมล่าง",
     "free_gift_detail": "สายคล้อง + ถ่าน",
+    "tiktok_url": "https://www.tiktok.com/@example/video/123",
     "seo": {
       "title": "Canon AE-1 Program",
-      "description": "Canon AE-1 Program สภาพ 85 ชัตเตอร์ 12450 มีรอยใช้งานเล็กน้อยที่มุมล่าง",
+      "description": "Canon AE-1 Program สภาพ 4.5 ชัตเตอร์ 12450 มีรอยใช้งานเล็กน้อยที่มุมล่าง",
       "image": "https://storage.googleapis.com/example/products/product_123/cover.webp"
     },
     "updated_at": "2026-04-07T09:30:00.000Z"
@@ -440,8 +506,6 @@ Returns one public-visible product detail.
 - slug does not exist
 - product is hidden
 - product is soft-deleted
-- product status is `RESERVED`
-- product status is `SOLD`
 
 ## `GET /api/categories`
 
@@ -572,15 +636,16 @@ Returns a paginated list of public-visible products inside one active category-b
 - `sort`
 - `limit`
 - `cursor`
-- `minPrice`
-- `maxPrice`
+- `availability`
+- `minPrice`, `maxPrice`
+- `minCondition`, `maxCondition`
 
 These have the same meaning and validation rules as `GET /api/products`.
 
 ### Semantics
 
 - Resolve category by slug and require active category
-- Resolve brand by slug and require active brand
+- Resolve brand by slug and require an active brand. If several brands share the slug, use the one mapped to this category
 - Verify active mapping exists in `category_brands`
 - Query products by:
   - `category_id == category.id`
@@ -609,7 +674,8 @@ These have the same meaning and validation rules as `GET /api/products`.
       },
       "sell_price": 12900,
       "cover_image": "https://storage.googleapis.com/example/products/product_123/cover.webp",
-      "condition": 85,
+      "condition": 4.5,
+      "availability_status": "available",
       "updated_at": "2026-04-07T09:30:00.000Z"
     }
   ],
@@ -625,6 +691,58 @@ These have the same meaning and validation rules as `GET /api/products`.
 - category-brand mapping missing
 - category-brand mapping inactive
 
+## `GET /api/brands`
+
+Returns every active brand, sorted by `order asc`. Not paginated.
+
+```json
+{
+  "items": [
+    {
+      "id": "canon",
+      "name": "Canon",
+      "slug": "canon",
+      "image_url": "https://storage.googleapis.com/example/brands/canon.webp",
+      "order": 10,
+      "updated_at": "2026-04-07T08:15:00.000Z"
+    }
+  ]
+}
+```
+
+A slug can appear more than once when several categories have their own brand with that slug. Use `id` as the key.
+
+## `GET /api/settings/site`
+
+Returns homepage banners and credit logos.
+
+```json
+{
+  "item": {
+    "banner_auto_slide_sec": 5,
+    "banners": [
+      { "id": "banner-1", "image_url": "https://storage.googleapis.com/example/site/banner-1.webp", "order": 1 }
+    ],
+    "credits": [
+      { "id": "credit-1", "image_url": "https://storage.googleapis.com/example/site/credit-1.webp", "order": 1 }
+    ]
+  }
+}
+```
+
+- Banners with `active == false` and entries without an image are left out.
+- Both lists are sorted by `order`.
+- If the settings document does not exist, the lists are empty and `banner_auto_slide_sec` is `5`.
+
+## `GET /api/health`
+
+Returns `environment`, `database_id` and `function_region` in `item`, with `Cache-Control: no-store`.
+
+## Methods and CORS
+
+- Every endpoint accepts `GET`, `HEAD` and `OPTIONS`. Other methods return `405` with an `Allow` header.
+- Every response sends `Access-Control-Allow-Origin: *`.
+
 ## SEO fallback contract
 
 Public API should return resolved SEO values rather than forcing every client to reconstruct them.
@@ -632,7 +750,7 @@ Public API should return resolved SEO values rather than forcing every client to
 ### Product fallback
 
 - `seo.title = seo_title ?? name`
-- `seo.description = seo_description ?? generated summary from category_name, brand_name, condition, shutter, and defect_detail`
+- `seo.description = seo_description ?? generated summary from name, condition, shutter, and defect_detail`
 - `seo.image = seo_image ?? cover_image`
 
 ### Category fallback
@@ -641,17 +759,13 @@ Public API should return resolved SEO values rather than forcing every client to
 - `seo.description = seo_description ?? generated summary from category name`
 - `seo.image = seo_image ?? image_url`
 
-### Brand fallback
-
-- `seo.title = seo_title ?? name`
-- `seo.description = seo_description ?? generated summary from brand name`
-- `seo.image = seo_image ?? image_url`
+Brand responses do not include an `seo` object.
 
 ## Caching contract
 
 Because inventory changes matter, launch caching should prefer freshness over long-lived caches.
 
-Recommended response headers:
+Response headers:
 
 - category and brand navigation:
   - `Cache-Control: public, s-maxage=300, stale-while-revalidate=1800`
@@ -659,7 +773,11 @@ Recommended response headers:
   - `Cache-Control: public, s-maxage=60, stale-while-revalidate=300`
 - product details:
   - `Cache-Control: public, s-maxage=30, stale-while-revalidate=120`
-- `404` for product detail:
+- search:
+  - `Cache-Control: public, s-maxage=10, stale-while-revalidate=60`
+- site settings:
+  - `Cache-Control: public, s-maxage=60, stale-while-revalidate=300`
+- every `404`:
   - `Cache-Control: public, s-maxage=15, stale-while-revalidate=30`
 
 If the chosen runtime supports surrogate or edge cache tagging, cache invalidation may later be tied to product/category/brand writes.
@@ -676,7 +794,11 @@ At minimum, expect indexes for patterns equivalent to:
 - `products: show, is_deleted, status, sell_price`
 - `products: category_id, show, is_deleted, status, sell_price`
 - `products: category_id, brand_id, show, is_deleted, status, sell_price`
-- `products: show, is_deleted, status, search_keywords CONTAINS`
+- `products: show, is_deleted, status, brand_id` with `updated_at`, `sell_price` or `condition`
+- the first three patterns above with `condition` in place of `updated_at`
+- `products: show, is_deleted, status, search_keywords CONTAINS`, used by both the search and its counts
+
+Sorts need an index in each direction they support. Product detail filters only by equality and needs no composite index.
 
 If query shapes change, update:
 
@@ -693,7 +815,8 @@ Use when:
 - query params are malformed
 - numeric ranges are invalid
 - unsupported sort values are requested
-- required route/query dependency is missing, such as `brand` without `category`
+- a cursor is malformed
+- the URL is malformed: invalid percent-encoding, or a path starting with `//`
 
 ### `404 Not Found`
 
@@ -714,14 +837,35 @@ Do not leak Firestore internals or stack traces in production responses.
 
 - hidden product detail returns `404`
 - deleted product detail returns `404`
-- reserved product detail returns `404`
-- sold product detail returns `404`
+- reserved and sold product detail return `200` with the matching `availability_status`
+- search returns only `available` products
 - inactive category returns `404`
 - inactive brand is excluded or returns `404` depending on route
 - category-brand navigation comes from `category_brands`, not inferred from `products`
 - list and detail responses never expose `cost_price` or internal lifecycle fields
 - SEO fallback values are present when explicit SEO fields are blank
 - pagination cursors are stable for the chosen sort modes
+
+## Rollout
+
+`firebase.json` lists the development and production databases together, and the API deploy includes production, so treat every deploy step below as a production change.
+
+1. Deploy the Firestore indexes: `yarn deploy:indexes`.
+2. Wait until every index shows as enabled in the Firebase console, for both databases. A query whose index is still building fails.
+3. Deploy only the backoffice hosting: `yarn deploy:hosting:prod`. Newly saved products then get the new search fields. Do not use `yarn deploy:backoffice:prod` or `yarn deploy:backoffice:dev` here, because both also deploy the API and the Firestore configuration.
+4. Preview the search backfill: `node scripts/backfill-product-search.cjs --dry-run`. The script uses the development database unless `APP_ENV=production` is set. Check the database id and the number of updates in its output.
+5. Run the backfill without `--dry-run`, first on development, then on production.
+6. Deploy the API: `yarn deploy:public-api`.
+7. Check `/api/health`, a product list with a second page, a Thai search, a multi-word search, and one sold product's detail page.
+
+Keep this order for Thai search:
+
+- New keywords include words inside a Thai phrase, so step 5 must run with the script version that builds them. Until a product is rebuilt, the new API still finds it by its older keywords.
+- Between steps 3 and 6, the previous API reads the rebuilt keywords with its older search and can miss some words inside Thai phrases. Keep that gap short.
+- Finding both kinds of product costs extra reads. When a Thai query with vowel or tone marks does not fill the page, one uncached search can make up to 10 more count queries and read up to 400 more product documents. Results are cached for 10 seconds.
+- This extra lookup can be removed in a later release, once the backfill is confirmed complete on production.
+
+To roll back the API, redeploy the previous version. Cursors issued by the newer version still work there, except those issued at a product with a text `condition`, which return `400`; reloading the list fixes that.
 
 ## Non-goals for Phase 8
 
