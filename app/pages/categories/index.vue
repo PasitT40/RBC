@@ -304,7 +304,7 @@ onMounted(() => loadPageData());
                   <td class="col-wide rbc-muted rbc-num">{{ formatDateShort(row.brand.updated_at) }}</td>
                   <td class="cell-status">
                     <UiSwitch :model-value="Boolean(row.brand.is_active)" on-text="เปิด" off-text="ปิด" :label="`เปิดใช้งานแบรนด์ ${row.brand.name}`" :disabled="savingId === row.brand.id" @update:model-value="toggleActive('brand', row.brand, $event)" />
-                    <small v-if="!isAll && row.brand.is_active && row.link?.is_active === false" class="rbc-hint">ปิดเฉพาะหมวดนี้</small>
+                    <small v-if="!isAll && row.brand.is_active && row.link?.is_active === false" class="rbc-hint">ปิดเฉพาะหมวดนี้ ปิดสวิตช์แล้วเปิดใหม่ จะเปิดให้ทุกหมวด</small>
                   </td>
                   <td class="cell-actions"><div>
                     <UiButton size="sm" variant="ghost" icon-only icon="mdi-pencil-outline" :aria-label="`แก้ไขแบรนด์ ${row.brand.name}`" @click="editBrand(row)" />

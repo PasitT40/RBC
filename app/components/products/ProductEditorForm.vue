@@ -214,6 +214,7 @@ defineExpose({ showErrors });
                 <div><div>กำไรโดยประมาณ</div><b class="rbc-num">{{ formatSigned(profit) }} บาท</b></div>
                 <div v-if="costPrice"><div>กำไรต่อทุน</div><b class="rbc-num">{{ ((profit / costPrice) * 100).toFixed(1) }}%</b></div>
                 <div v-if="profit < 0" class="profit__note">ราคาขายต่ำกว่าราคาทุน ตรวจสอบราคาอีกครั้งก่อนบันทึก</div>
+                <div v-else-if="costPrice && sellPrice && sellPrice >= costPrice * 5" class="profit__note">ราคาขายสูงกว่าทุนเกิน 5 เท่า ตรวจว่าใส่ 0 เกินหรือไม่</div>
               </div>
             </div>
           </section>

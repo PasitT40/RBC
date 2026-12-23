@@ -44,6 +44,7 @@ const priceNote = computed<{ text: string; isWarning: boolean } | null>(() => {
     return { text: "ต่ำกว่าราคาทุน ตรวจสอบราคาอีกครั้งก่อนบันทึก", isWarning: true };
   }
   if (typeof item.sell_price !== "number") return null;
+  if (item.sell_price > 0 && soldPrice >= item.sell_price * 5) return { text: "สูงกว่าราคาตั้งเกิน 5 เท่า ตรวจว่าใส่ 0 เกินหรือไม่", isWarning: true };
   const difference = soldPrice - item.sell_price;
   return { text: difference ? `ต่างจากราคาตั้ง ${formatSigned(difference)} บาท` : "เท่ากับราคาตั้ง", isWarning: false };
 });
