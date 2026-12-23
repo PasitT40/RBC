@@ -557,6 +557,8 @@ export function useCategoriesFirestore() {
           orderWrites.push(...await planMoveOrder("category_brands", currentOrder, requestedMappingOrder, scope, [targetMappingId, ...removedIds]));
         }
 
+        const linkStates = [existingTarget, replaced]
+          .flatMap((mapping) => (mapping ? [mapping.data().is_active ?? nextIsActive] : []));
         targetMapping = {
           id: targetMappingId,
           fields: {
@@ -566,11 +568,11 @@ export function useCategoriesFirestore() {
             order: requestedMappingOrder
               ?? (currentOrder > 0 ? currentOrder : await getNextCollectionOrder("category_brands", scope)),
             created_at: existingTarget?.data().created_at || serverTimestamp(),
-            // Without an explicit choice, keep the state of the mapping being edited or moved:
-            // an ordinary edit must not switch on a brand that is off in this category only.
-            is_active: typeof data.is_active === "boolean"
-              ? nextIsActive
-              : ((existingTarget ?? replaced)?.data().is_active ?? nextIsActive),
+            // Without an explicit choice, an ordinary edit must not switch on a brand that is
+            // off in this category only, and a move must not switch off one that was on.
+            is_active: typeof data.is_active !== "boolean" && linkStates.length
+              ? linkStates.some(Boolean)
+              : nextIsActive,
           },
         };
       }
