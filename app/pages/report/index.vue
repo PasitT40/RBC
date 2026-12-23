@@ -1,8 +1,15 @@
 <script setup lang="ts">
 import { format } from "date-fns";
-import type { DataTableHeader, DataTableSortItem } from "vuetify";
 import LoadError from "~/components/LoadError.vue";
-import type { DashboardBrandStatsRecord, DashboardStatsRecord, OrderRecord, PageCursor } from "~/composables/firestore/types";
+import BrandBars from "~/components/sales/BrandBars.vue";
+import SalesFigures from "~/components/sales/SalesFigures.vue";
+import type { OrderRecord, PageCursor } from "~/composables/firestore/types";
+import { TOO_MANY_ORDERS_MESSAGE, type BrandPoint } from "~/composables/useDashboard";
+import { formatDateRange, formatDateShort, formatMoney, formatMonthKey, formatSigned } from "~/utils/format";
+import {
+  getPeriodDates, getPeriodWindow, groupByBrand, ordersInPeriod, ordersInPreviousPeriod, sumOrders, toLocalDate,
+  type SalesPeriod, type SalesTotals,
+} from "~/utils/salesPeriod";
 
 type ReportRow = {
   id: string;
@@ -16,102 +23,83 @@ type ReportRow = {
   profit: number;
   sold_channel: string;
 };
+type SortKey = "sold_at" | "name" | "category_name" | "brand_name" | "sold_channel" | "cost_price_at_sale" | "sold_price" | "profit" | "sku";
 
-const { getDashboardStats, getDashboardBrandStats, getReportPage } = useBackofficeFirestore();
-const appToast = useAppToast();
-
+const PRESETS: { value: SalesPeriod; label: string }[] = [
+  { value: "all", label: "ทั้งหมด" },
+  { value: "month", label: "เดือนนี้" },
+  { value: "last", label: "เดือนก่อน" },
+  { value: "3m", label: "3 เดือน" },
+  { value: "year", label: "ปีนี้" },
+];
 const TABLE_PAGE_SIZE = 100;
 const EXPORT_PAGE_SIZE = 500;
+const EMPTY_TOTALS: SalesTotals = { count: 0, sales: 0, cost: 0, profit: 0 };
 
-const loading = ref(false);
+const { getDashboardStats, getDashboardBrandStats, getConfirmedOrdersForDashboard } = useDashboardFirestore();
+const { getReportPage } = useOrdersFirestore();
+const appToast = useAppToast();
+
+const loading = ref(true);
 const loadError = ref("");
 const loadingMore = ref(false);
 const nextCursor = shallowRef<PageCursor>(null);
 const hasMore = ref(false);
 const exporting = ref(false);
+
+/** ว่าง = เลือกเดือนเอง */
+const preset = ref<SalesPeriod | "">("all");
 const fromMonth = ref("");
 const toMonth = ref("");
-const stats = ref<DashboardStatsRecord | null>(null);
-const brandStats = ref<DashboardBrandStatsRecord[]>([]);
-const rows = ref<ReportRow[]>([]);
-const sortBy = ref<DataTableSortItem[]>([{ key: "sold_at", order: "desc" }]);
+const now = shallowRef(new Date());
 
-const headers: DataTableHeader[] = [
-  { title: "เลขที่รายการ", key: "id", sortable: false },
-  { title: "SKU", key: "sku", sortable: true },
-  { title: "หมวดหมู่", key: "category_name", sortable: true },
-  { title: "สินค้า", key: "name", sortable: true },
-  { title: "แบรนด์", key: "brand_name", sortable: true },
-  {
-    title: "วันที่ขาย",
-    key: "sold_at",
-    sortable: true,
-    sortRaw: (a, b) => getSortableTime((a as ReportRow).sold_at) - getSortableTime((b as ReportRow).sold_at),
-  },
-  { title: "ราคาทุน", key: "cost_price_at_sale", sortable: true },
-  { title: "ราคาขาย", key: "sold_price", sortable: true },
-  { title: "กำไรสุทธิ", key: "profit", sortable: true },
-  { title: "ช่องทางการขาย", key: "sold_channel", sortable: true },
-];
+const totals = shallowRef<SalesTotals>(EMPTY_TOTALS);
+const previousTotals = shallowRef<SalesTotals | null>(null);
+const undatedCount = ref(0);
+const brands = shallowRef<BrandPoint[]>([]);
+const rows = shallowRef<ReportRow[]>([]);
+/** ตารางเรียงจากวันที่ขายล่าสุดทั้งช่วง (ไม่ใช่แค่ในแต่ละชุดที่โหลดมา) */
+const isOrdered = ref(false);
 
-const toDate = (value: unknown) => {
-  if (!value) return null;
-
-  const date =
-    typeof value === "object" &&
-    value !== null &&
-    "toDate" in value &&
-    typeof (value as { toDate: () => Date }).toDate === "function"
-      ? (value as { toDate: () => Date }).toDate()
-      : new Date(value as string | number | Date);
-
-  return Number.isNaN(date.getTime()) ? null : date;
+const choosePreset = (value: SalesPeriod) => {
+  now.value = new Date();
+  preset.value = value;
+  const window = value === "all" ? null : getPeriodWindow(value, now.value);
+  fromMonth.value = window?.fromMonth ?? "";
+  toMonth.value = window?.toMonth ?? "";
+  void loadReport();
 };
 
-const getSortableTime = (value: unknown) => toDate(value)?.getTime() ?? 0;
+const chooseMonth = (edge: "from" | "to", value: string) => {
+  if (edge === "from") fromMonth.value = value;
+  else toMonth.value = value;
+  preset.value = fromMonth.value || toMonth.value ? "" : "all";
+  void loadReport();
+};
+
+/** กรอกเดือนเดียวหมายถึงเดือนนั้นเดือนเดียว และสลับให้เองถ้าใส่เดือนกลับด้าน */
+const reportFilter = computed<{ fromMonth?: string; toMonth?: string }>(() => {
+  const from = fromMonth.value || toMonth.value;
+  const to = toMonth.value || fromMonth.value;
+  if (!from) return {};
+  return from <= to ? { fromMonth: from, toMonth: to } : { fromMonth: to, toMonth: from };
+});
+const isSingleMonth = computed(() => Boolean(reportFilter.value.fromMonth) && reportFilter.value.fromMonth === reportFilter.value.toMonth);
+
+const dates = computed(() => (preset.value && preset.value !== "all" ? getPeriodDates(getPeriodWindow(preset.value, now.value), now.value) : null));
+const periodText = computed(() => {
+  if (dates.value) return formatDateRange(dates.value.current.from, dates.value.current.to);
+  const { fromMonth: from, toMonth: to } = reportFilter.value;
+  if (!from || !to) return "ทุกช่วงเวลา";
+  return from === to ? formatMonthKey(from) : `${formatMonthKey(from)} – ${formatMonthKey(to)}`;
+});
+const compareText = computed(() => (dates.value ? `เทียบกับ ${formatDateRange(dates.value.previous.from, dates.value.previous.to)}` : ""));
 
 const formatDate = (value: unknown) => {
-  const date = toDate(value);
+  const date = toLocalDate(value);
   return date ? format(date, "dd/MM/yyyy") : "-";
 };
-
-const formatMoney = (value?: number | null) => {
-  if (typeof value !== "number" || Number.isNaN(value)) return "฿ 0";
-  return `฿ ${value.toLocaleString("th-TH")}`;
-};
-
-const formatNumber = (value?: number | null) => {
-  if (typeof value !== "number" || Number.isNaN(value)) return "0";
-  return value.toLocaleString("th-TH");
-};
-
-const getProfitToneClass = (value?: number | null) => {
-  const amount = Number(value ?? 0);
-  if (amount > 0) return "report-text-profit";
-  if (amount < 0) return "report-text-loss";
-  return "report-text-muted";
-};
-
-const chartData = computed(() =>
-  brandStats.value.map((item) => ({
-    label: String(item.brand_name || item.brand_id || "-"),
-    qty: Number(item.sales_count ?? 0),
-    amount: Number(item.sales_amount ?? 0),
-  }))
-);
-
-const totalSalesCount = computed(() => Number(stats.value?.total_sales_count ?? 0));
-
-const reportFilter = computed(() => {
-  if (fromMonth.value || toMonth.value) {
-    return {
-      fromMonth: fromMonth.value || toMonth.value,
-      toMonth: toMonth.value || fromMonth.value,
-    };
-  }
-
-  return {};
-});
+const getSortableTime = (value: unknown) => toLocalDate(value)?.getTime() ?? 0;
 
 const toReportRow = (item: OrderRecord): ReportRow => ({
   id: item.id,
@@ -126,6 +114,47 @@ const toReportRow = (item: OrderRecord): ReportRow => ({
   sold_channel: String(item.sold_channel ?? "-"),
 });
 
+const loadFigures = async () => {
+  if (!reportFilter.value.fromMonth) {
+    const [stats, brandStats] = await Promise.all([getDashboardStats(), getDashboardBrandStats({ count: 500 })]);
+    return {
+      totals: {
+        count: Number(stats?.total_sales_count ?? 0),
+        sales: Number(stats?.total_sales_amount ?? 0),
+        cost: Number(stats?.total_cost_amount ?? 0),
+        profit: Number(stats?.total_profit_amount ?? 0),
+      },
+      brands: brandStats.map((item) => ({ label: String(item.brand_name || item.brand_id || "ไม่ระบุแบรนด์"), qty: Number(item.sales_count ?? 0), amount: Number(item.sales_amount ?? 0) })),
+      previous: null, undated: 0,
+    };
+  }
+
+  // อ่านครั้งเดียวให้ครอบคลุมทั้งช่วงที่เลือกและช่วงก่อน
+  const window = preset.value && preset.value !== "all" ? getPeriodWindow(preset.value, now.value) : null;
+  const { items, truncated } = await getConfirmedOrdersForDashboard({ ...reportFilter.value, ...(window ? { fromMonth: window.previousFromMonth } : {}) });
+  if (truncated) throw new Error(TOO_MANY_ORDERS_MESSAGE);
+  const current = window ? ordersInPeriod(items, window) : items;
+  const previous = window ? ordersInPreviousPeriod(items, window) : null;
+  return { totals: sumOrders(current), brands: groupByBrand(current), previous: previous && sumOrders(previous.items), undated: previous?.undated ?? 0 };
+};
+
+/** Firestore มี index ให้เรียงตามวันที่ขายเฉพาะทุกช่วงเวลาและเดือนเดียว ถ้าใช้ไม่ได้ให้กลับไปลำดับเดิม */
+const loadTablePage = async (cursor?: PageCursor, ordered = true) => {
+  const { fromMonth: from } = reportFilter.value;
+  const canOrder = ordered && (!from || isSingleMonth.value);
+  if (canOrder) {
+    try {
+      const page = await getReportPage({ ...(from ? { month: from } : {}), pageSize: TABLE_PAGE_SIZE, cursor, orderBySoldAt: true });
+      return { ...page, ordered: true };
+    } catch (error) {
+      // cursor ของลำดับนี้ใช้กับลำดับเดิมไม่ได้
+      if (cursor) throw error;
+      console.error("เรียงรายการขายตามวันที่ไม่สำเร็จ ใช้ลำดับเดิมแทน", error);
+    }
+  }
+  return { ...(await getReportPage({ ...reportFilter.value, pageSize: TABLE_PAGE_SIZE, cursor })), ordered: false };
+};
+
 // เปลี่ยนช่วงเดือนเร็ว ๆ คำตอบของช่วงเก่าอาจมาทีหลัง ใช้เฉพาะคำขอล่าสุด
 let latestRequestId = 0;
 
@@ -134,19 +163,16 @@ const loadReport = async () => {
   loading.value = true;
   loadError.value = "";
   try {
-    const filter = reportFilter.value;
-    const [dashboardStats, dashboardBrandStats, reportPage] = await Promise.all([
-      getDashboardStats(filter),
-      getDashboardBrandStats({ ...filter, count: 8 }),
-      getReportPage({ ...filter, pageSize: TABLE_PAGE_SIZE }),
-    ]);
+    const [figures, page] = await Promise.all([loadFigures(), loadTablePage()]);
     if (requestId !== latestRequestId) return;
-
-    stats.value = dashboardStats;
-    brandStats.value = dashboardBrandStats;
-    rows.value = reportPage.items.map(toReportRow);
-    nextCursor.value = reportPage.nextCursor;
-    hasMore.value = reportPage.hasMore;
+    totals.value = figures.totals;
+    brands.value = figures.brands;
+    previousTotals.value = figures.previous;
+    undatedCount.value = figures.undated;
+    rows.value = page.items.map(toReportRow);
+    nextCursor.value = page.nextCursor;
+    hasMore.value = page.hasMore;
+    isOrdered.value = page.ordered;
   } catch (error) {
     if (requestId !== latestRequestId) return;
     console.error("โหลดรายงานไม่สำเร็จ", error);
@@ -161,7 +187,7 @@ const loadMore = async () => {
   const requestId = latestRequestId;
   loadingMore.value = true;
   try {
-    const page = await getReportPage({ ...reportFilter.value, pageSize: TABLE_PAGE_SIZE, cursor: nextCursor.value });
+    const page = await loadTablePage(nextCursor.value, isOrdered.value);
     if (requestId !== latestRequestId) return;
     rows.value = [...rows.value, ...page.items.map(toReportRow)];
     nextCursor.value = page.nextCursor;
@@ -194,13 +220,13 @@ const exportCsv = async () => {
 
   // จำช่วงเวลา ณ ตอนกด เผื่อผู้ใช้เปลี่ยนตัวกรองระหว่างดึงข้อมูล
   const filter = reportFilter.value;
-  const fileName = `report-${fromMonth.value || "all"}-${toMonth.value || fromMonth.value || "all"}.csv`;
+  const fileName = `report-${filter.fromMonth || "all"}-${filter.toMonth || "all"}.csv`;
 
   exporting.value = true;
   try {
     const exportRows = await fetchAllRows(filter);
     if (!exportRows.length) {
-      appToast.error("ยังไม่มีข้อมูลให้ส่งออก");
+      appToast.error("ช่วงนี้ยังไม่มีรายการขายให้ดาวน์โหลด");
       return;
     }
 
@@ -229,263 +255,184 @@ const exportCsv = async () => {
     link.download = fileName;
     link.click();
     URL.revokeObjectURL(url);
-    appToast.success(`ส่งออกรายงานสำเร็จ ${exportRows.length.toLocaleString("th-TH")} รายการ`);
+    appToast.success(`ดาวน์โหลดไฟล์แล้ว ${formatMoney(exportRows.length)} รายการ`);
   } catch (error) {
-    console.error("ส่งออกรายงานไม่สำเร็จ", error);
-    appToast.error(`ส่งออกรายงานไม่สำเร็จ จึงยังไม่ได้สร้างไฟล์: ${appToast.resolveErrorMessage(error, "กรุณาลองใหม่")}`);
+    console.error("ดาวน์โหลดรายงานไม่สำเร็จ", error);
+    appToast.error(`ยังไม่ได้สร้างไฟล์ เพราะ${appToast.resolveErrorMessage(error, "กรุณาลองใหม่")}`);
   } finally {
     exporting.value = false;
   }
 };
 
-watch([fromMonth, toMonth], () => {
-  loadReport();
-});
+/* ---------- ตาราง ---------- */
+const COLUMNS: { key: SortKey; label: string; numeric?: boolean; className?: string }[] = [
+  { key: "sold_at", label: "วันที่ขาย" },
+  { key: "name", label: "สินค้า" },
+  { key: "category_name", label: "หมวดหมู่", className: "col-wide" },
+  { key: "brand_name", label: "แบรนด์" },
+  { key: "sold_channel", label: "ช่องทางขาย" },
+  { key: "cost_price_at_sale", label: "ราคาทุน", numeric: true },
+  { key: "sold_price", label: "ราคาขาย", numeric: true },
+  { key: "profit", label: "กำไร", numeric: true },
+];
+const sortKey = ref<SortKey>("sold_at");
+const isAscending = ref(false);
+const isNumericKey = (key: SortKey) => key === "sold_at" || COLUMNS.some((column) => column.key === key && column.numeric);
 
-onMounted(loadReport);
+const sortTable = (key: SortKey) => {
+  isAscending.value = sortKey.value === key ? !isAscending.value : !isNumericKey(key);
+  sortKey.value = key;
+};
+const sortedRows = computed(() => {
+  const key = sortKey.value;
+  const compare = key === "sold_at"
+    ? (a: ReportRow, b: ReportRow) => getSortableTime(a.sold_at) - getSortableTime(b.sold_at)
+    : isNumericKey(key)
+      ? (a: ReportRow, b: ReportRow) => Number(a[key]) - Number(b[key])
+      : (a: ReportRow, b: ReportRow) => String(a[key]).localeCompare(String(b[key]), "th", { numeric: true });
+  return [...rows.value].sort((a, b) => (isAscending.value ? compare(a, b) : compare(b, a)));
+});
+const sortState = (key: SortKey) => (sortKey.value !== key ? undefined : isAscending.value ? "ascending" : "descending");
+
+const orderNote = computed(() => {
+  if (sortKey.value !== "sold_at" || isAscending.value) return hasMore.value ? "เรียงเฉพาะรายการที่แสดงอยู่" : "";
+  return isOrdered.value || !hasMore.value ? "เรียงจากวันที่ขายล่าสุด" : "เรียงเฉพาะรายการที่แสดงอยู่ จากวันที่ขายล่าสุด";
+});
+/** ลำดับตามวันที่ขายจะข้ามรายการเก่าที่ไม่มีวันที่ขาย ต้องบอกแทนที่จะหายไปเงียบ ๆ */
+const missingCount = computed(() => (isOrdered.value && !hasMore.value ? Math.max(0, totals.value.count - rows.value.length) : 0));
+const profitClass = (value: number) => (value > 0 ? "rbc-text-ok" : value < 0 ? "rbc-text-danger" : "rbc-muted");
+const isEmpty = computed(() => !rows.value.length && !totals.value.count);
+
+onMounted(() => {
+  now.value = new Date();
+  void loadReport();
+});
 </script>
 
 <template>
   <div>
-    <TopbarTeleport to="#rbc-topbar-subtitle">
-      <span v-if="fromMonth || toMonth">
-        {{ fromMonth || '?' }} — {{ toMonth || '?' }}
-      </span>
-      <span v-else>ทุกช่วงเวลา</span>
-    </TopbarTeleport>
+    <TopbarTeleport to="#rbc-topbar-subtitle"><span class="rbc-num">{{ periodText }}</span></TopbarTeleport>
     <TopbarTeleport to="#rbc-topbar-actions">
-      <v-btn
-        variant="outlined"
-        color="neutral"
-        prepend-icon="mdi-close"
-        :disabled="!fromMonth && !toMonth"
-        @click="fromMonth = ''; toMonth = ''"
-      >
-        ล้างช่วง
-      </v-btn>
-      <v-btn
-        class="rbc-btn-primary ml-2"
-        prepend-icon="mdi-download"
-        :loading="exporting"
-        @click="exportCsv()"
-      >
-        Export CSV
-      </v-btn>
+      <UiButton variant="primary" icon="mdi-download" :loading="exporting" loading-text="กำลังเตรียมไฟล์" :disabled="loading || Boolean(loadError) || isEmpty" @click="exportCsv">ดาวน์โหลด CSV</UiButton>
     </TopbarTeleport>
 
-    <div class="rbc-page-container tw:py-6">
+    <div class="filters">
+      <div class="rbc-seg filters__presets" role="group" aria-label="ช่วงเวลา">
+        <button v-for="item in PRESETS" :key="item.value" type="button" :aria-pressed="preset === item.value" :disabled="loading || exporting" @click="choosePreset(item.value)">{{ item.label }}</button>
+      </div>
+      <UiField v-slot="{ id }" class="filters__month" label="จากเดือน">
+        <input :id="id" class="rbc-input" type="month" :value="fromMonth" :disabled="loading || exporting" @change="chooseMonth('from', ($event.target as HTMLInputElement).value)">
+      </UiField>
+      <UiField v-slot="{ id }" class="filters__month" label="ถึงเดือน">
+        <input :id="id" class="rbc-input" type="month" :value="toMonth" :disabled="loading || exporting" @change="chooseMonth('to', ($event.target as HTMLInputElement).value)">
+      </UiField>
+      <UiButton v-if="!preset" variant="ghost" icon="mdi-close" :disabled="loading || exporting" @click="choosePreset('all')">ล้างช่วง</UiButton>
+    </div>
 
-      <!-- Date filter card -->
-      <div class="rbc-card mb-5">
-        <div class="rbc-card__header">
-          <div class="rbc-card__title">
-            <v-icon size="16" color="primary">mdi-calendar-range</v-icon>
-            กรองตามช่วงเวลา
-          </div>
+    <div v-if="loadError && !loading" class="rbc-card">
+      <LoadError title="โหลดรายงานไม่สำเร็จ" :message="loadError" @retry="loadReport" />
+    </div>
+    <div v-else-if="!loading && isEmpty" class="rbc-card">
+      <UiEmpty title="ยังไม่มีรายการขายในช่วงนี้" text="ลองเลือกช่วงเวลาอื่น หรือบันทึกการขายจากหน้าสินค้า">
+        <div class="rbc-quick">
+          <UiButton v-if="preset !== 'all'" @click="choosePreset('all')">ดูทุกช่วงเวลา</UiButton>
+          <UiButton variant="primary" :to="{ path: '/products', query: { status: 'ACTIVE' } }">ไปหน้าสินค้า</UiButton>
         </div>
+      </UiEmpty>
+    </div>
+
+    <div v-else class="report">
+      <div>
+        <SalesFigures :totals="totals" :previous="previousTotals" :loading="loading" />
+        <p v-if="!loading && compareText" class="rbc-hint rbc-num compare">{{ compareText }}<template v-if="undatedCount"> · ช่วงก่อนมี {{ undatedCount }} รายการที่ไม่มีวันที่ขาย จึงไม่ได้นำมาเทียบ</template></p>
+      </div>
+
+      <section class="rbc-card">
+        <div class="rbc-card__head"><h2 class="rbc-card__title">ยอดขายตามแบรนด์</h2><span class="rbc-hint rbc-num head-right">{{ periodText }}</span></div>
         <div class="rbc-card__body">
-          <div class="tw:flex tw:flex-wrap tw:items-end tw:gap-3">
-            <v-text-field
-              v-model="fromMonth"
-              type="month"
-              label="จาก"
-              variant="outlined"
-              density="compact"
-              hide-details
-              style="max-width: 200px;"
-            />
-            <v-text-field
-              v-model="toMonth"
-              type="month"
-              label="ถึง"
-              variant="outlined"
-              density="compact"
-              hide-details
-              style="max-width: 200px;"
-            />
-            <v-btn variant="outlined" color="neutral" size="small" rounded="lg" @click="fromMonth = ''; toMonth = ''">
-              <v-icon start size="14">mdi-close</v-icon>
-              ล้างช่วง
-            </v-btn>
-          </div>
+          <div v-if="loading" class="rbc-stack"><div v-for="size in [90, 70, 50]" :key="size" class="rbc-sk" :style="{ width: `${size}%`, height: '18px' }" /></div>
+          <BrandBars v-else :data="brands" two-columns />
         </div>
-      </div>
+      </section>
 
-      <LoadError
-        v-if="loadError"
-        class="rbc-card"
-        title="โหลดรายงานไม่สำเร็จ"
-        :message="loadError"
-        :loading="loading"
-        @retry="loadReport()"
-      />
-
-      <template v-else>
-      <!-- Stat cards -->
-      <v-row class="mb-2">
-        <v-col cols="12" sm="4">
-          <div class="rbc-stat-card" style="--color: var(--rbc-tone-neutral)">
-            <div class="rbc-stat-card__icon">
-              <v-icon size="22" color="var(--rbc-tone-neutral)">mdi-wallet-outline</v-icon>
-            </div>
-            <div class="rbc-stat-card__label">ต้นทุนทั้งหมด</div>
-            <div class="rbc-stat-card__value">{{ formatNumber(stats?.total_cost_amount ?? 0) }}</div>
-          </div>
-        </v-col>
-        <v-col cols="12" sm="4">
-          <div class="rbc-stat-card" style="--color: #f97316">
-            <div class="rbc-stat-card__icon">
-              <v-icon size="22" color="#f97316">mdi-cash-multiple</v-icon>
-            </div>
-            <div class="rbc-stat-card__label">ยอดขายทั้งหมด</div>
-            <div class="rbc-stat-card__value">{{ formatNumber(stats?.total_sales_amount ?? 0) }}</div>
-          </div>
-        </v-col>
-        <v-col cols="12" sm="4">
-          <div class="rbc-stat-card" :style="(stats?.total_profit_amount ?? 0) >= 0 ? '--color: #22c55e' : '--color: #ef4444'">
-            <div class="rbc-stat-card__icon">
-              <v-icon size="22" :color="(stats?.total_profit_amount ?? 0) >= 0 ? '#22c55e' : '#ef4444'">mdi-trending-up</v-icon>
-            </div>
-            <div class="rbc-stat-card__label">กำไรสุทธิ</div>
-            <div class="rbc-stat-card__value">{{ formatNumber(stats?.total_profit_amount ?? 0) }}</div>
-          </div>
-        </v-col>
-      </v-row>
-
-      <!-- Chart card -->
-      <div class="rbc-card mb-5">
-        <div class="rbc-card__header">
-          <div class="rbc-card__title">
-            <v-icon size="16" color="primary">mdi-chart-bar</v-icon>
-            ยอดขายตามแบรนด์
-          </div>
+      <section class="rbc-card">
+        <div class="rbc-card__head table-head">
+          <h2 class="rbc-card__title">รายการขาย</h2>
+          <template v-if="!loading"><span class="rbc-hint rbc-num">แสดง {{ formatMoney(rows.length) }} จาก {{ formatMoney(Math.max(totals.count, rows.length)) }} รายการ</span><span class="rbc-hint head-right">{{ orderNote }}</span></template>
         </div>
-        <div class="rbc-card__body">
-          <BrandBarChart :data="chartData" metric="amount" :height="320" />
-        </div>
-      </div>
-
-      <!-- Table section -->
-      <div class="rbc-table-section">
-        <div class="rbc-table-section__header">
-          <div class="rbc-table-section__title">
-            <span class="rbc-section-label">รายการขาย</span>
-            <span class="rbc-table-section__count">
-              {{ rows.length.toLocaleString("th-TH") }}{{ hasMore && totalSalesCount > rows.length ? ` จาก ${totalSalesCount.toLocaleString("th-TH")}` : "" }} รายการ
-            </span>
+        <div v-if="loading" class="rbc-card__body rbc-stack" aria-busy="true"><div v-for="size in [95, 88, 92, 80, 86]" :key="size" class="rbc-sk" :style="{ width: `${size}%`, height: '20px' }" /></div>
+        <template v-else>
+          <div class="rbc-tablewrap table-desktop">
+            <table class="rbc-t">
+              <thead>
+                <tr>
+                  <th v-for="column in COLUMNS" :key="column.key" scope="col" :class="[column.numeric && 'rbc-r', column.className]" :aria-sort="sortState(column.key)">
+                    <button type="button" @click="sortTable(column.key)">{{ column.label }}<v-icon v-if="sortKey === column.key" :icon="isAscending ? 'mdi-arrow-up' : 'mdi-arrow-down'" size="15" /></button>
+                    <template v-if="column.key === 'name'"> <button type="button" class="sku-sort" :aria-pressed="sortKey === 'sku'" @click="sortTable('sku')">SKU<v-icon v-if="sortKey === 'sku'" :icon="isAscending ? 'mdi-arrow-up' : 'mdi-arrow-down'" size="15" /></button></template>
+                  </th>
+                  <th scope="col" class="col-wide">เลขที่รายการ</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in sortedRows" :key="row.id">
+                  <td class="nowrap rbc-num">{{ formatDateShort(row.sold_at) }}</td>
+                  <td><div class="name" :title="row.name">{{ row.name }}</div><div class="minor rbc-num">{{ row.sku }}</div></td>
+                  <td class="col-wide">{{ row.category_name }}</td>
+                  <td>{{ row.brand_name }}</td>
+                  <td>{{ row.sold_channel }}</td>
+                  <td class="rbc-r rbc-num">{{ formatMoney(row.cost_price_at_sale) }}</td>
+                  <td class="rbc-r rbc-num strong">{{ formatMoney(row.sold_price) }}</td>
+                  <td :class="['rbc-r rbc-num strong', profitClass(row.profit)]">{{ formatSigned(row.profit) }}</td>
+                  <td class="col-wide minor rbc-num">{{ row.id }}</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
-          <v-btn
-            variant="outlined"
-            color="primary"
-            size="small"
-            rounded="lg"
-            prepend-icon="mdi-download"
-            :loading="exporting"
-            @click="exportCsv()"
-          >
-            Export CSV
-          </v-btn>
-        </div>
-        <div class="rbc-table-wrap">
-          <v-data-table
-            :headers="headers"
-            :items="rows"
-            :loading="loading"
-            v-model:sort-by="sortBy"
-            item-value="id"
-            items-per-page="10"
-            hover
-          >
-            <template #item.id="{ item }">
-              <code class="tw:rounded tw:bg-slate-100 tw:px-2 tw:py-0.5 tw:text-xs tw:text-slate-500">{{ item.id || "-" }}</code>
-            </template>
-
-            <template #item.sku="{ item }">
-              <span class="tw:text-xs tw:font-semibold tw:text-slate-700">{{ item.sku || "-" }}</span>
-            </template>
-
-            <template #item.category_name="{ item }">
-              <span class="tw:text-sm tw:text-slate-700">{{ item.category_name }}</span>
-            </template>
-
-            <template #item.name="{ item }">
-              <span class="tw:text-sm tw:font-semibold tw:text-slate-800">{{ item.name }}</span>
-            </template>
-
-            <template #item.brand_name="{ item }">
-              <span class="tw:text-sm tw:text-slate-700">{{ item.brand_name }}</span>
-            </template>
-
-            <template #item.sold_at="{ item }">
-              <span class="tw:whitespace-nowrap tw:text-xs tw:text-slate-500">{{ formatDate(item.sold_at) }}</span>
-            </template>
-
-            <template #item.cost_price_at_sale="{ item }">
-              <span class="tw:text-sm tw:font-semibold report-text-cost">{{ formatNumber(item.cost_price_at_sale) }}</span>
-            </template>
-
-            <template #item.sold_price="{ item }">
-              <span class="tw:text-sm tw:font-bold report-text-sales">{{ formatNumber(item.sold_price) }}</span>
-            </template>
-
-            <template #item.profit="{ item }">
-              <span :class="getProfitToneClass(item.profit)" class="tw:text-sm tw:font-bold">
-                {{ Number(item.profit) > 0 ? "+" : "" }}{{ formatNumber(item.profit) }}
-              </span>
-            </template>
-
-            <template #item.sold_channel="{ item }">
-              <span class="tw:rounded-full tw:bg-slate-100 tw:px-2 tw:py-0.5 tw:text-xs tw:font-semibold tw:text-slate-600">{{ item.sold_channel }}</span>
-            </template>
-
-            <template #no-data>
-              <div class="tw:py-10 tw:text-center tw:text-sm tw:text-slate-500">
-                ยังไม่มีข้อมูลรายงาน
-              </div>
-            </template>
-          </v-data-table>
-        </div>
-        <div v-if="hasMore" class="report-more" role="status">
-          <span>ตารางนี้ยังแสดงไม่ครบทุกรายการ ส่วนไฟล์ CSV จะมีครบทุกรายการของช่วงที่เลือก</span>
-          <v-btn variant="outlined" color="primary" size="small" rounded="lg" :loading="loadingMore" :disabled="loading" @click="loadMore()">
-            โหลดเพิ่ม
-          </v-btn>
-        </div>
-      </div>
-      </template>
-
+          <ul class="table-phone">
+            <li v-for="row in sortedRows" :key="row.id">
+              <span class="strong">{{ row.name }}</span><span class="rbc-num strong right">{{ formatMoney(row.sold_price) }}</span>
+              <span class="minor rbc-num">{{ formatDateShort(row.sold_at) }} · {{ row.sold_channel }} · {{ row.sku }}</span><span :class="['rbc-num right small', profitClass(row.profit)]"><span class="rbc-sr">กำไร </span>{{ formatSigned(row.profit) }}</span>
+            </li>
+          </ul>
+          <div v-if="hasMore" class="more">
+            <v-icon icon="mdi-information-outline" size="18" /><span>ตารางนี้ยังแสดงไม่ครบทุกรายการ ส่วนไฟล์ CSV มีครบทุกรายการของช่วงที่เลือก</span>
+            <UiButton size="sm" :loading="loadingMore" loading-text="กำลังโหลด" @click="loadMore">โหลดเพิ่ม</UiButton>
+          </div>
+          <div v-else-if="missingCount" class="more"><v-icon icon="mdi-information-outline" size="18" /><span>มีอีก {{ formatMoney(missingCount) }} รายการที่รวมในยอดแล้ว แต่ไม่อยู่ในตารางเพราะไม่มีวันที่ขาย ดูได้ในไฟล์ CSV</span></div>
+        </template>
+      </section>
     </div>
   </div>
 </template>
 
 <style scoped>
-.report-more {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  color: var(--rbc-text-secondary);
-}
-
-.report-text-cost {
-  color: rgb(var(--v-theme-warning));
-}
-
-.report-text-sales {
-  color: rgb(var(--v-theme-primary));
-}
-
-.report-text-profit {
-  color: rgb(var(--v-theme-success));
-}
-
-.report-text-loss {
-  color: rgb(var(--v-theme-error));
-}
-
-.report-text-muted {
-  color: rgba(var(--v-theme-on-surface), 0.68);
+.filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-bottom: 14px; }
+.filters__month { width: 168px; }
+.report { display: grid; gap: 14px; }
+.report > * { min-width: 0; }
+.compare { margin-top: 8px; }
+.head-right { margin-left: auto; text-align: right; }
+.name { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.minor { font-size: 12.5px; color: var(--rbc-ink-3); }
+.strong { font-weight: 600; }
+.small { font-size: 12.5px; font-weight: 600; }
+.right { text-align: right; }
+.nowrap { white-space: nowrap; }
+.sku-sort { margin-left: 8px; }
+.table-phone { display: none; }
+.more { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--rbc-line); font-size: 13px; color: var(--rbc-ink-2); }
+.more > span { flex: 1; min-width: 200px; }
+@media (max-width: 1100px) { .col-wide { display: none; } .name { max-width: 240px; } }
+@media (max-width: 720px) {
+  .filters__presets { display: flex; width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .filters__presets button { flex: 1 0 auto; justify-content: center; }
+  .filters__month { flex: 1; width: auto; min-width: 0; }
+  .table-head { flex-wrap: wrap; gap: 2px 12px; }
+  .table-head .head-right { flex: 0 0 100%; margin: 0; text-align: left; }
+  .table-desktop { display: none; }
+  .table-phone { display: block; margin: 0; padding: 0; list-style: none; }
+  .table-phone li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 12px 14px; border-bottom: 1px solid var(--rbc-line); }
+  .table-phone li:last-child { border-bottom: 0; }
+  .more { padding: 12px 14px; }
 }
 </style>
