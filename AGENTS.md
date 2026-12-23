@@ -14,6 +14,6 @@
 ## Required flows
 - createProduct (batch)
 - toggleShow (transaction)
-- setReserved / setActive (batch)
+- setReserved / setActive (transaction)
 - confirmSale (transaction)
 - undoSale (transaction)
