@@ -3,12 +3,15 @@ import { computed, onBeforeUnmount, ref, useId, watch } from "vue"
 import { useField } from "vee-validate"
 import type { ImageConstraint } from "~/composables/useImageUpload"
 import { useImageUpload } from "~/composables/useImageUpload"
+import FieldLabel from "./FieldLabel.vue"
 
 defineOptions({ inheritAttrs: false })
 
 interface Props {
   name: string
   label?: string
+  /** หัวข้อในกล่องวางรูป */
+  title?: string
   hint?: string
   accept?: string
   multiple?: boolean
@@ -26,6 +29,7 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
+  title: "ลากรูปมาวาง หรือกดเลือกรูป",
   accept: "image/*",
   multiple: false,
   maxSize: 2000000,
@@ -49,7 +53,7 @@ const emit = defineEmits<{
 const appToast = useAppToast()
 const { errorMessage, handleChange, setErrors } = useField(() => props.name)
 
-const { processImage } = useImageUpload()
+const { processImage, toProcessedFile } = useImageUpload()
 
 const selectedFiles = ref<File[]>([])
 const processedFiles = ref<File[]>([])
@@ -60,6 +64,7 @@ const zoneEl = ref<HTMLElement | null>(null)
 const previewDialog = ref(false)
 const activePreviewIndex = ref(0)
 const dragIndex = ref<number | null>(null)
+const isDraggingFile = ref(false)
 const processingCount = ref(0)
 const constraintWarning = ref<string | undefined>(undefined)
 const constraintError = ref<string | undefined>(undefined)
@@ -84,9 +89,16 @@ const displayItems = computed(() => {
   return existingPreviews.value.map((src) => ({ src, source: "existing" as const }))
 })
 
+const shownError = computed(() => errorMessage.value || constraintError.value || "")
+const hintText = computed(() => {
+  if (props.hint) return props.hint
+  const size = `ไฟล์ละไม่เกิน ${formatBytes(props.maxSize)}`
+  return props.constraint ? `${size} · ระบบย่อเป็น ${props.constraint.label} ให้อัตโนมัติ` : size
+})
+
 const activePreviewItem = computed(() => displayItems.value[activePreviewIndex.value] ?? null)
 
-const formatBytes = (bytes: number) => {
+function formatBytes(bytes: number) {
   if (bytes >= 1000 * 1000) return `${(bytes / (1000 * 1000)).toFixed(1)} MB`
   if (bytes >= 1000) return `${Math.round(bytes / 1000)} KB`
   return `${bytes} B`
@@ -114,21 +126,6 @@ function emitSelectedFiles() {
     handleChange(nextValue)
     emit("update:model-value", nextValue)
   }
-}
-
-function createProcessedFile(sourceFile: File, blob: Blob) {
-  const fileStem = sourceFile.name.replace(/\.[^.]+$/, "") || "image"
-  const extension =
-    blob.type === "image/png"
-      ? "png"
-      : blob.type === "image/webp"
-        ? "webp"
-        : sourceFile.name.split(".").pop() || "jpg"
-
-  return new File([blob], `${fileStem}.${extension}`, {
-    type: blob.type || sourceFile.type,
-    lastModified: sourceFile.lastModified,
-  })
 }
 
 const getImageDimensions = (file: File): Promise<{ width: number; height: number }> =>
@@ -219,7 +216,7 @@ async function processFiles(fileArray: File[]) {
           constraintWarning.value = result.warning
         }
         nextSelected.push(file)
-        nextProcessed.push(createProcessedFile(file, result.blob))
+        nextProcessed.push(toProcessedFile(file, result.blob))
         nextPreviews.push(URL.createObjectURL(result.blob))
         continue
       }
@@ -253,8 +250,11 @@ async function processFiles(fileArray: File[]) {
   }
 }
 
+const onPick = (event: Event) => handleFiles((event.target as HTMLInputElement).files)
+
 function onDrop(e: DragEvent) {
   e.preventDefault()
+  isDraggingFile.value = false
   if (dragIndex.value !== null) return
   const files = Array.from(e.dataTransfer?.files || [])
   if (!files.length) return
@@ -263,6 +263,7 @@ function onDrop(e: DragEvent) {
 
 function onDragOver(e: DragEvent) {
   e.preventDefault()
+  isDraggingFile.value = dragIndex.value === null
 }
 
 function openPreview(index: number) {
@@ -328,310 +329,109 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-<div class="rbc-form-field">
-  <label v-if="label" :for="fieldId" class="rbc-form-field__label">{{ label }}</label>
+  <div class="rbc-form-field" :data-field="name">
+    <label v-if="label" :for="fieldId" class="rbc-form-field__label"><FieldLabel :text="label" /></label>
 
-  <div
-    ref="zoneEl"
-    class="rbc-upload-zone"
-    :class="{ 'rbc-upload-zone--error': errorMessage }"
-    @drop="onDrop"
-    @dragover="onDragOver"
-  >
-    <!-- Constraint label -->
-    <div v-if="constraint" class="rbc-upload-zone__constraint">{{ constraint.label }}</div>
-
-    <!-- Custom visible zone content -->
-    <div class="rbc-upload-zone__body">
-      <v-icon size="32" color="var(--rbc-accent-text)">mdi-camera</v-icon>
-      <div class="rbc-upload-zone__cta">คลิกเลือก หรือลากรูปมาวาง</div>
-      <div class="rbc-upload-zone__hint">{{ hint || `PNG, JPG · สูงสุด ${formatBytes(maxSize)} ต่อไฟล์` }}</div>
-    </div>
-
-    <!-- Invisible file input covering the entire zone for click-to-browse -->
-    <v-file-input
-      :id="fieldId"
-      class="rbc-upload-zone__input"
-      :accept="accept"
-      :multiple="multiple"
-      :disabled="processingCount > 0"
-      hide-details
-      @update:model-value="handleFiles"
-    />
-
-    <!-- Processing spinner -->
-    <div v-if="processingCount > 0" class="processing-state">
-      <v-progress-circular indeterminate color="primary" size="24" />
-      <span class="processing-label">กำลังประมวลผลรูปภาพ...</span>
-    </div>
-
-    <!-- Constraint warning -->
-    <div v-if="constraintWarning && processingCount === 0" class="constraint-warning">
-      <v-icon size="16" color="warning">mdi-alert</v-icon>
-      {{ constraintWarning }}
-    </div>
-
-    <!-- Constraint error -->
-    <div v-if="constraintError && processingCount === 0" class="constraint-error">
-      <v-icon size="16" color="error">mdi-alert-circle</v-icon>
-      {{ constraintError }}
-    </div>
-  </div>
-
-  <!-- Preview grid lives outside the drop zone -->
-  <div v-if="displayItems.length && processingCount === 0" class="preview-grid">
-    <div
-      v-for="(item, i) in displayItems"
-      :key="`${item.source}-${item.src}-${i}`"
-      class="preview-item"
-      @dragover.prevent.stop
-      @drop.prevent.stop="onPreviewDrop(i)"
-    >
-      <button
-        type="button"
-        class="preview-button"
-        :aria-label="`ดูรูปที่ ${i + 1}`"
-        :style="{ aspectRatio: String(previewAspectRatio), height: 'auto' }"
-        @click="openPreview(i)"
+    <div ref="zoneEl" :class="['upzone', shownError && 'upzone--error', isDraggingFile && 'upzone--over']" @drop="onDrop" @dragover="onDragOver" @dragleave="isDraggingFile = false">
+      <span class="upzone__icon" aria-hidden="true"><v-icon icon="mdi-image-plus" size="26" /></span>
+      <div class="upzone__text">
+        <b>{{ title }}</b>
+        <span :id="`${fieldId}-hint`" class="rbc-hint">{{ hintText }}</span>
+      </div>
+      <span class="rbc-btn upzone__button" aria-hidden="true">
+        <template v-if="processingCount > 0"><span class="rbc-spin" />กำลังประมวลผลรูปภาพ...</template>
+        <template v-else><v-icon icon="mdi-plus" size="17" />เลือกรูป</template>
+      </span>
+      <!-- ช่องเลือกไฟล์จริงโปร่งใสคลุมทั้งกล่อง กดตรงไหนก็เลือกรูปได้ -->
+      <input
+        :id="fieldId"
+        class="upzone__input"
+        type="file"
+        :accept="accept"
+        :multiple="multiple"
+        :disabled="processingCount > 0"
+        :aria-label="label ? undefined : title"
+        :aria-describedby="shownError ? `${fieldId}-error` : `${fieldId}-hint`"
+        :aria-invalid="Boolean(shownError) || undefined"
+        @change="onPick"
       >
-        <img
-          draggable="true"
-          @dragstart="onPreviewDragStart(i)"
-          class="preview-image"
-          :style="{ aspectRatio: String(previewAspectRatio), height: 'auto' }"
-          :src="item.src"
-          alt=""
-          @dragend="dragIndex = null"
-        />
-      </button>
-      <button
-        v-if="removable"
-        type="button"
-        class="remove-overlay-btn"
-        :aria-label="`ลบรูปที่ ${i + 1}`"
-        @click.stop="removePreview(i)"
+    </div>
+    <span class="rbc-sr" role="status">{{ processingCount > 0 ? "กำลังประมวลผลรูปภาพ..." : "" }}</span>
+
+    <div v-if="shownError" :id="`${fieldId}-error`" class="rbc-errmsg" role="alert"><v-icon icon="mdi-alert-circle-outline" size="16" /><span>{{ shownError }}</span></div>
+    <div v-else-if="constraintWarning && processingCount === 0" class="image-warning" role="status"><v-icon icon="mdi-alert-outline" size="16" /><span>{{ constraintWarning }}</span></div>
+
+    <div v-if="displayItems.length" :class="['imgs', processingCount > 0 && 'imgs--busy']">
+      <div
+        v-for="(item, i) in displayItems"
+        :key="`${item.source}-${item.src}-${i}`"
+        :class="['imgc', dragIndex === i && 'imgc--dragging']"
+        :draggable="sortable && displayItems.length > 1"
+        @dragstart="onPreviewDragStart(i)"
+        @dragend="dragIndex = null"
+        @dragover.prevent.stop
+        @drop.prevent.stop="onPreviewDrop(i)"
       >
-        <v-icon size="14" color="white">mdi-close</v-icon>
-      </button>
-      <div v-if="sortable && displayItems.length > 1" class="preview-move">
-        <button
-          type="button"
-          :disabled="i === 0"
-          :aria-label="`เลื่อนรูปที่ ${i + 1} ไปก่อนหน้า`"
-          title="เลื่อนไปก่อนหน้า"
-          @click="movePreview(i, i - 1)"
-        >
-          <v-icon size="18">mdi-chevron-left</v-icon>
+        <button type="button" class="imgc__view" :aria-label="`ดูรูปที่ ${i + 1}`" @click="openPreview(i)">
+          <span :class="['rbc-vf', (i > 0 || !sortable) && 'imgc__plain']" :style="{ aspectRatio: String(previewAspectRatio) }"><img :src="item.src" alt="" draggable="false"></span>
         </button>
-        <span>{{ i === 0 ? "ปก" : i + 1 }}</span>
-        <button
-          type="button"
-          :disabled="i === displayItems.length - 1"
-          :aria-label="`เลื่อนรูปที่ ${i + 1} ไปถัดไป`"
-          title="เลื่อนไปถัดไป"
-          @click="movePreview(i, i + 1)"
-        >
-          <v-icon size="18">mdi-chevron-right</v-icon>
-        </button>
+        <button v-if="removable" type="button" class="imgc__remove" :aria-label="`ลบรูปที่ ${i + 1}`" @click.stop="removePreview(i)"><span><v-icon icon="mdi-close" size="16" /></span></button>
+        <div v-if="sortable" class="imgc__order">
+          <button type="button" :disabled="i === 0" :aria-label="`เลื่อนรูปที่ ${i + 1} ไปก่อนหน้า`" @click="movePreview(i, i - 1)"><v-icon icon="mdi-chevron-left" size="18" /></button>
+          <span :class="['rbc-num', i === 0 && 'imgc__cover']">{{ i === 0 ? "รูปปก" : i + 1 }}</span>
+          <button type="button" :disabled="i === displayItems.length - 1" :aria-label="`เลื่อนรูปที่ ${i + 1} ไปถัดไป`" @click="movePreview(i, i + 1)"><v-icon icon="mdi-chevron-right" size="18" /></button>
+        </div>
       </div>
     </div>
+
+    <UiDialog :model-value="previewDialog" title="ดูรูปภาพ" :width="860" @close="closePreview">
+      <div class="image-stage"><img v-if="activePreviewItem" :src="activePreviewItem.src" alt="รูปภาพที่เลือก"></div>
+    </UiDialog>
   </div>
-
-  <!-- Field error message -->
-  <div v-if="errorMessage" class="rbc-upload-zone__error-msg" role="alert">{{ errorMessage }}</div>
-
-  <v-dialog v-model="previewDialog" max-width="960">
-    <v-card rounded="xl">
-      <div class="tw:flex tw:items-center tw:justify-between tw:px-6 tw:py-4 tw:border-b tw:border-slate-100">
-        <div class="tw:text-[15px] tw:font-semibold tw:text-slate-800">ดูรูปภาพ</div>
-        <v-btn icon variant="text" aria-label="ปิด" @click="closePreview"><v-icon>mdi-close</v-icon></v-btn>
-      </div>
-      <div class="tw:flex tw:justify-center tw:items-center tw:p-4" style="min-height: 360px; background: var(--rbc-image-stage)">
-        <img v-if="activePreviewItem" :src="activePreviewItem.src" class="dialog-image" alt="รูปภาพที่เลือก">
-      </div>
-    </v-card>
-  </v-dialog>
-</div>
 </template>
 
 <style scoped>
-
-.rbc-upload-zone {
-  position: relative;
-  border: 2px dashed var(--rbc-accent-border);
-  border-radius: 12px;
-  background: var(--rbc-accent-bg);
-  padding: 28px 20px;
-  text-align: center;
-  cursor: pointer;
-  transition: border-color 0.15s, box-shadow 0.15s;
+.upzone {
+  position: relative; display: flex; gap: 14px; align-items: center; padding: 18px; cursor: pointer;
+  border: 1.5px dashed var(--rbc-line-strong); border-radius: var(--rbc-r-md); background: var(--rbc-surface-2);
 }
+.upzone:hover, .upzone--over { border-color: var(--rbc-accent); }
+.upzone--over { background: var(--rbc-accent-tint); }
+.upzone--error { border-color: var(--rbc-danger); }
+.upzone:focus-within { outline: 2px solid var(--rbc-focus); outline-offset: 2px; }
+.upzone__icon { width: 52px; height: 52px; flex: none; display: grid; place-items: center; border-radius: var(--rbc-r-md); background: var(--rbc-surface-3); color: var(--rbc-ink-2); }
+.upzone__text { flex: 1; min-width: 0; }
+.upzone__text b { display: block; font-weight: 600; }
+.upzone__button { flex: none; }
+.upzone:hover .upzone__button { background: var(--rbc-surface-3); }
+.upzone__input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.upzone__input:disabled { cursor: progress; }
+.image-warning { display: flex; gap: 6px; font-size: 12.5px; line-height: 1.5; color: var(--rbc-warn-text); }
+.imgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; margin-top: 6px; }
+.imgs--busy { opacity: .5; pointer-events: none; }
+.imgc { position: relative; min-width: 0; }
+.imgc[draggable="true"] { cursor: grab; }
+.imgc--dragging { opacity: .45; }
+.imgc__view { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: var(--rbc-r-xs); }
+.imgc__view .rbc-vf { width: 100%; }
+.imgc__plain::after { display: none; }
+.imgc__remove { position: absolute; top: 0; right: 0; width: 36px; height: 36px; padding: 0; border: 0; background: none; display: grid; place-items: center; cursor: pointer; }
+.imgc__remove span { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: rgba(23, 19, 15, .72); color: #fff; }
+.imgc__remove:hover span { background: var(--rbc-danger); color: var(--rbc-on-danger); }
+.imgc__order { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; font-size: 12.5px; font-weight: 500; color: var(--rbc-ink-2); }
+.imgc__order button { width: 28px; height: 28px; padding: 0; border: 0; background: none; border-radius: var(--rbc-r-sm); display: grid; place-items: center; color: var(--rbc-ink-2); cursor: pointer; }
+.imgc__order button:hover:not(:disabled) { background: var(--rbc-surface-3); }
+.imgc__order button:disabled { opacity: .35; cursor: default; }
+.imgc__cover { color: var(--rbc-accent-text); font-weight: 600; }
+.image-stage { display: grid; place-items: center; min-height: 280px; background: var(--rbc-photo-bg); border-radius: var(--rbc-r-md); overflow: hidden; }
+.image-stage img { max-width: 100%; max-height: 70vh; object-fit: contain; display: block; }
 
-.rbc-upload-zone--error {
-  border-color: var(--rbc-danger-strong);
-  background: var(--rbc-danger-bg-soft);
-  box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.10);
+@media (max-width: 720px) {
+  .upzone { flex-direction: column; align-items: stretch; text-align: center; padding: 16px; }
+  .upzone__icon { display: none; }
+  .imgs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .imgc__remove, .imgc__order button { width: 44px; height: 44px; }
+  .imgc__order { margin-top: 0; }
+  .imgc__order > span { position: absolute; left: 4px; top: 4px; padding: 0 6px; border-radius: 4px; font-size: 12px; background: rgba(23, 19, 15, .72); color: #fff; }
 }
-
-.rbc-upload-zone__body {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  pointer-events: none;
-}
-
-.rbc-upload-zone__cta {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--rbc-accent-text);
-}
-
-.rbc-upload-zone__hint {
-  font-size: 12px;
-  color: var(--rbc-text-muted);
-}
-
-/* Invisible v-file-input overlay — captures clicks anywhere on the zone */
-.rbc-upload-zone__input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  z-index: 1;
-}
-
-.rbc-upload-zone__input :deep(input[type="file"]) {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.rbc-upload-zone__error-msg {
-  font-size: 12px;
-  color: var(--rbc-danger-strong);
-  margin-top: 4px;
-}
-
-.preview-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, 84px);
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.preview-item {
-  position: relative;
-}
-
-.remove-overlay-btn {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 20px;
-  height: 20px;
-  border-radius: 99px;
-  background: rgba(0, 0, 0, 0.55);
-  border: 0;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  z-index: 2;
-}
-.remove-overlay-btn:hover {
-  background: rgba(220, 38, 38, 0.85);
-}
-
-.preview-move {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 84px;
-  margin-top: 4px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--rbc-text-secondary);
-}
-
-.preview-move button {
-  width: 28px;
-  height: 28px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--rbc-border);
-  border-radius: 8px;
-  background: var(--rbc-surface);
-  color: inherit;
-  cursor: pointer;
-}
-
-.preview-move button:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
-.preview-move button:focus-visible,
-.preview-button:focus-visible,
-.remove-overlay-btn:focus-visible {
-  outline: 2px solid var(--rbc-orange-500);
-  outline-offset: 2px;
-}
-
-.processing-state {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-  color: var(--rbc-text-secondary);
-}
-
-.processing-label {
-  font-size: 13px;
-}
-
-.constraint-warning {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--rbc-warning-text);
-}
-
-.constraint-error {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--rbc-danger-strong);
-}
-
-.preview-button {
-  display: block;
-  width: 84px;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  cursor: pointer;
-}
-
-.preview-item img {
-  width: 84px;
-  height: 84px;
-  object-fit: cover;
-  border-radius: 8px;
-}
-
-.dialog-image {
-  max-width: 100%;
-  max-height: 70vh;
-  object-fit: contain;
-}
-
 </style>

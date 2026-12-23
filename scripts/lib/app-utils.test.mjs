@@ -78,7 +78,7 @@ test("post text never contains private fields and skips blanks", () => {
     cost_price: 987654, reservation_id: "LEAK", customer_name: "LEAK", sold_price: 876543,
   }, "https://shop.example/");
   assert.doesNotMatch(text, /987654|876543|LEAK|ของแถม/);
-  assert.match(text, /ราคา 5,900 บาท\nสภาพ 4\.5\/5\nชัตเตอร์ 12,500 ครั้ง/);
+  assert.match(text, /^Canon AE-1\nราคา 5,900 บาท\n\nสภาพ 4\.5\/5\nชัตเตอร์ 12,500 ครั้ง/);
   assert.match(text, /https:\/\/shop\.example\/products\/canon-ae-1$/);
   assert.equal(buildPostText({ name: "A" }), "A");
 });

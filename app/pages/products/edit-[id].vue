@@ -7,10 +7,12 @@ import { parsePriceInput, snapshotForm } from "~/utils/productForm";
 import ProductEditorForm from "../../components/products/ProductEditorForm.vue";
 import { normalizeProductCondition } from "../../composables/firestore/condition";
 import type { ProductRecord } from "../../composables/firestore/types";
-import { PRODUCT_STATUS_META } from "~/utils/productStatus";
+import StatusBadge from "~/components/products/StatusBadge.vue";
+import PostTextDialog from "~/components/products/PostTextDialog.vue";
+import { isInStock } from "~/utils/productState";
 import { useConfirmPrompt } from "~/composables/useConfirmPrompt";
 import { getProductStatus, isSoftDeletedProduct } from "../../composables/firestore/products";
-import { getPublicProductIssues, isValidProductSlug, normalizeProductSlug, sanitizeProductImageUrls } from "../../composables/firestore/publication";
+import { isValidProductSlug, normalizeProductSlug, sanitizeProductImageUrls } from "../../composables/firestore/publication";
 
 type SelectOption = {
   title: string;
@@ -111,7 +113,7 @@ const schema = yup.object({
   image_files: yup.array().of(yup.mixed<File>()).nullable(),
 });
 
-const { handleSubmit, setFieldValue, setValues, values, resetForm } = useForm<ProductEditFormValues>({
+const { handleSubmit, setFieldValue, setFieldError, setValues, values, resetForm } = useForm<ProductEditFormValues>({
   validationSchema: schema,
   initialValues: {
     name: "",
@@ -179,68 +181,8 @@ const unreadableCondition = computed(() => {
   return Number.isNaN(normalizeProductCondition(stored, Number.NaN)) ? String(stored) : "";
 });
 
-const derivedCoverImageLabel = computed(() => {
-  const firstEntry = imageEntries.value[0];
-  if (!firstEntry) return "";
-  return firstEntry.kind === "existing" ? firstEntry.url : firstEntry.file.name;
-});
-
-const formatDateTime = (value: unknown) => {
-  const date =
-    typeof (value as { toDate?: () => Date })?.toDate === "function"
-      ? (value as { toDate: () => Date }).toDate()
-      : value
-        ? new Date(value as string | number | Date)
-        : null;
-
-  if (!date || Number.isNaN(date.getTime())) return "-";
-
-  return new Intl.DateTimeFormat("th-TH", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-};
-
-const formatCurrency = (value: number | null | undefined) => {
-  if (typeof value !== "number" || Number.isNaN(value)) return "-";
-  return new Intl.NumberFormat("th-TH").format(value);
-};
-
-const displayStatus = computed<keyof typeof PRODUCT_STATUS_META>(() =>
+const displayStatus = computed(() =>
   product.value && isSoftDeletedProduct(product.value) ? "DELETED" : getProductStatus(product.value)
-);
-
-const statusMeta = computed(() => PRODUCT_STATUS_META[displayStatus.value]);
-
-const currentCoverImageUrl = computed(() => {
-  if (derivedCoverImageUrl.value) return derivedCoverImageUrl.value;
-  if (typeof product.value?.cover_image === "string" && product.value.cover_image.trim()) {
-    return product.value.cover_image.trim();
-  }
-  return "";
-});
-
-const currentImageCount = computed(() => {
-  const imageCount = Array.isArray(product.value?.images) ? product.value?.images.length : 0;
-  if (imageEntries.value.length) return imageEntries.value.length;
-  return imageCount;
-});
-
-const publicReadinessIssues = computed(() =>
-  getPublicProductIssues({
-    name: values.name,
-    slug: slugPreview.value,
-    category_id: values.category_id,
-    brand_id: values.brand_id,
-    cost_price: parsePriceInput(values.cost_price),
-    sell_price: parsePriceInput(values.sell_price),
-    condition: values.condition,
-    shutter: values.shutter || null,
-    defect_detail: values.defect_detail,
-    free_gift_detail: values.free_gift_detail,
-    images: imageEntries.value.map((entry) => (entry.kind === "existing" ? entry.url : entry.file.name)),
-    show: Boolean(product.value?.show),
-  })
 );
 
 const syncImageFilesField = () => {
@@ -289,10 +231,10 @@ const refreshTaxonomy = async () => {
       brandMappings.value = [];
     }
     taxonomyError.value = "";
-    appToast.success("รีเฟรชหมวดหมู่และแบรนด์สำเร็จ");
+    appToast.success("โหลดรายการใหม่แล้ว");
   } catch (error) {
     console.error("รีเฟรชหมวดหมู่และแบรนด์ไม่สำเร็จ", error);
-    appToast.error(error, "รีเฟรชหมวดหมู่และแบรนด์ไม่สำเร็จ");
+    appToast.error(error, "โหลดหมวดหมู่และแบรนด์ไม่สำเร็จ");
   } finally {
     taxonomyRefreshing.value = false;
   }
@@ -337,9 +279,18 @@ const takeSnapshot = () =>
     images: imageEntries.value.map((entry) => (entry.kind === "existing" ? entry.url : entry.file)),
   });
 
-const { leaveDialogOpen, settleLeave } = useUnsavedChangesGuard(
-  () => !isSaved.value && savedSnapshot.value !== null && takeSnapshot() !== savedSnapshot.value
-);
+const isDirty = computed(() => !isSaved.value && savedSnapshot.value !== null && takeSnapshot() !== savedSnapshot.value);
+const { leaveDialogOpen, settleLeave } = useUnsavedChangesGuard(() => isDirty.value);
+
+const editorForm = ref<InstanceType<typeof ProductEditorForm> | null>(null);
+const postDialog = ref<InstanceType<typeof PostTextDialog> | null>(null);
+const actionsTarget = ref<HTMLElement | null>(null);
+const actionsMenu = ref<{ close: () => void } | null>(null);
+const canCopyPost = computed(() => Boolean(product.value && isInStock(product.value)));
+const copyLink = computed(() => ({ path: "/products/create", query: { copyFrom: product.value?.id } }));
+const openPostText = () => {
+  if (product.value) postDialog.value?.open(product.value);
+};
 
 const { isOpen: replaceDialogOpen, ask: askReplaceImages, settle: settleReplaceImages } = useConfirmPrompt();
 const confirmReplaceImages = async () => (imageEntries.value.length ? askReplaceImages() : true);
@@ -451,7 +402,8 @@ const submit = handleSubmit(async (formValues) => {
   const selectedBrand = brandMappings.value.find((item) => item.brand_id === formValues.brand_id);
 
   if (!selectedCategory || !selectedBrand) {
-    appToast.error("เลือกหมวดหมู่และแบรนด์ให้ครบก่อนบันทึก");
+    setFieldError(selectedCategory ? "brand_id" : "category_id", "รายการนี้ใช้ไม่ได้แล้ว กรุณาเลือกใหม่");
+    void editorForm.value?.showErrors();
     return;
   }
 
@@ -488,21 +440,16 @@ const submit = handleSubmit(async (formValues) => {
       image_files: imageFiles,
     });
 
-    appToast.success("อัปเดตสินค้าสำเร็จ");
     isSaved.value = true;
+    appToast.success("บันทึกการแก้ไขแล้ว");
     router.push("/products");
   } catch (error) {
-    console.error("อัปเดตสินค้าไม่สำเร็จ", error);
-    appToast.error(error, "อัปเดตสินค้าไม่สำเร็จ");
+    console.error("บันทึกการแก้ไขไม่สำเร็จ", error);
+    appToast.error(error, "บันทึกการแก้ไขไม่สำเร็จ");
   } finally {
     loading.value = false;
   }
-}, ({ errors }) => {
-  // ช่อง SEO อยู่ในแผงที่พับไว้ ถ้าไม่เปิดให้ ผู้ใช้จะไม่เห็นว่าผิดตรงไหน
-  if (errors.seo_image) seoPanelOpen.value = true;
-  const firstError = Object.values(errors)[0];
-  appToast.error(typeof firstError === "string" ? firstError : "เช็กข้อมูลที่ยังกรอกไม่ครบอีกนิด");
-});
+}, () => editorForm.value?.showErrors());
 
 onMounted(hydrateForm);
 
@@ -515,163 +462,60 @@ onBeforeUnmount(() => {
 <template>
   <div>
     <TopbarTeleport to="#rbc-topbar-subtitle">
-      <span>แก้ไขข้อมูลสินค้า</span>
+      <span v-if="product" class="edit-sub"><span class="rbc-num">{{ product.sku || "ไม่มี SKU" }}</span><StatusBadge :status="displayStatus" /></span>
     </TopbarTeleport>
     <TopbarTeleport to="#rbc-topbar-actions">
-      <v-btn
-        v-if="product"
-        variant="outlined"
-        color="neutral"
-        prepend-icon="mdi-content-copy"
-        :to="{ path: '/products/create', query: { copyFrom: product.id } }"
-      >
-        คัดลอกเป็นสินค้าใหม่
-      </v-btn>
+      <template v-if="product">
+        <UiButton v-if="canCopyPost" class="rbc-hide-phone" icon="mdi-text-box-outline" @click="openPostText">คัดลอกข้อความโพสต์</UiButton>
+        <UiButton class="rbc-hide-phone" icon="mdi-content-copy" :to="copyLink">คัดลอกเป็นสินค้าใหม่</UiButton>
+        <span class="rbc-only-phone"><UiButton variant="ghost" icon-only icon="mdi-dots-vertical" aria-label="ตัวเลือกเพิ่มเติม" aria-haspopup="menu" @click="actionsTarget = $event.currentTarget as HTMLElement" /></span>
+      </template>
     </TopbarTeleport>
-    <product-editor-form
-    :save-loading="loading"
-    :save-disabled="pageLoading || Boolean(loadError)"
-    :load-error="loadError"
-    :stored-slug="product?.slug"
-    :confirm-replace-images="confirmReplaceImages"
-    :page-loading="pageLoading"
-    :category-options="categoryOptions"
-    :brand-options="brandOptions"
-    :brand-disabled="!values.category_id"
-    :brand-loading="brandLoading"
-    :taxonomy-error="taxonomyError"
-    v-model:seo-panel-open="seoPanelOpen"
-    :taxonomy-refresh-loading="taxonomyRefreshing"
-    :slug-preview="slugPreview"
-    :sku-value="product?.sku || '-'"
-    :public-readiness-issues="publicReadinessIssues"
-    :hidden-info-message="'สินค้านี้ยังถูกซ่อนไว้จากหน้าเว็บอยู่ จึงยังไม่จำเป็นต้องกรอกข้อมูลให้พร้อมแสดงครบทุกจุด'"
-    :publish-active="product?.show ?? null"
-    :image-hint="`รูปแรกในลำดับจะถูกใช้เป็นรูปปกอัตโนมัติ${derivedCoverImageLabel ? ` ตอนนี้รูปปกคือ ${derivedCoverImageLabel}` : ''}`"
-    :cost-price="parsePriceInput(values.cost_price)"
-    :sell-price="parsePriceInput(values.sell_price)"
-    :preview-urls="existingPreviewUrls"
-    @cancel="goBack"
-    @submit="submit()"
-    @retry-load="hydrateForm"
-    @refresh-taxonomy="refreshTaxonomy"
-    @select-images="onDetailSelected"
-    @reorder-previews="reorderExistingImages"
-    @remove-preview="removeDetailImage"
-  >
-    <template #summary>
-      <v-alert v-if="unreadableCondition" type="warning" variant="tonal" class="mb-6">
-        สภาพสินค้าเดิมคือ "{{ unreadableCondition }}" ซึ่งแปลงเป็นคะแนนไม่ได้ ฟอร์มจึงขึ้นค่าเริ่มต้นไว้ กรุณาตรวจคะแนนสภาพสินค้าก่อนบันทึก
-      </v-alert>
-      <v-card rounded="xl" elevation="1" class="mb-6">
-        <v-card-item>
-          <v-row align="center">
-            <v-col cols="12" sm="8">
-              <v-card-title>ข้อมูลที่บันทึกอยู่ตอนนี้</v-card-title>
-              <v-card-subtitle>ดูภาพรวมก่อน แล้วค่อยแก้ข้อมูลด้านล่างได้เลย</v-card-subtitle>
-            </v-col>
-            <v-col cols="12" sm="4" class="d-flex justify-end">
-              <span class="rbc-badge rbc-badge--lg" :class="statusMeta.badgeClass">{{ statusMeta.label }}</span>
-            </v-col>
-          </v-row>
-        </v-card-item>
-        <v-card-text>
-          <v-row>
-            <v-col cols="12" lg="8">
-              <v-row>
-                <v-col cols="12" sm="6">
-                  <v-sheet rounded="lg" color="panel" class="pa-4">
-                    <div class="text-caption text-medium-emphasis">SKU</div>
-                    <div class="text-body-2 font-weight-medium">{{ product?.sku || "-" }}</div>
-                  </v-sheet>
-                </v-col>
-                <v-col cols="12" sm="6">
-                  <v-sheet rounded="lg" color="panel" class="pa-4">
-                    <div class="text-caption text-medium-emphasis">หมวดหมู่ / แบรนด์</div>
-                    <div class="text-body-2 font-weight-medium">{{ product?.category_name || "-" }} / {{ product?.brand_name || "-" }}</div>
-                  </v-sheet>
-                </v-col>
-                <v-col cols="12" sm="6">
-                  <v-sheet rounded="lg" color="panel" class="pa-4">
-                    <div class="text-caption text-medium-emphasis">การแสดงผลบนหน้าเว็บ</div>
-                    <div class="text-body-2 font-weight-medium">{{ product?.show ? "เปิดอยู่" : "ซ่อนอยู่" }}</div>
-                  </v-sheet>
-                </v-col>
-                <v-col cols="12" sm="6">
-                  <v-sheet rounded="lg" color="panel" class="pa-4">
-                    <div class="text-caption text-medium-emphasis">ราคาทุน / ราคาขาย</div>
-                    <div class="text-body-2 font-weight-medium">{{ formatCurrency(product?.cost_price) }} / {{ formatCurrency(product?.sell_price) }} บาท</div>
-                  </v-sheet>
-                </v-col>
-                <v-col cols="12" sm="6">
-                  <v-sheet rounded="lg" color="panel" class="pa-4">
-                    <div class="text-caption text-medium-emphasis">จำนวนรูป</div>
-                    <div class="text-body-2 font-weight-medium">{{ currentImageCount }} รูป</div>
-                  </v-sheet>
-                </v-col>
-                <v-col cols="12" sm="6">
-                  <v-sheet rounded="lg" color="panel" class="pa-4">
-                    <div class="text-caption text-medium-emphasis">สร้างเมื่อ</div>
-                    <div class="text-body-2 font-weight-medium">{{ formatDateTime(product?.created_at) }}</div>
-                  </v-sheet>
-                </v-col>
-                <v-col cols="12" sm="6">
-                  <v-sheet rounded="lg" color="panel" class="pa-4">
-                    <div class="text-caption text-medium-emphasis">อัปเดตล่าสุด</div>
-                    <div class="text-body-2 font-weight-medium">{{ formatDateTime(product?.updated_at) }}</div>
-                  </v-sheet>
-                </v-col>
-                <v-col cols="12" sm="6">
-                  <v-sheet rounded="lg" color="panel" class="pa-4">
-                    <div class="text-caption text-medium-emphasis">วันที่ขาย</div>
-                    <div class="text-body-2 font-weight-medium">{{ formatDateTime(product?.sold_at) }}</div>
-                  </v-sheet>
-                </v-col>
-                <v-col cols="12" sm="6">
-                  <v-sheet rounded="lg" color="panel" class="pa-4">
-                    <div class="text-caption text-medium-emphasis">ช่องทาง / ราคาที่ขายได้</div>
-                    <div class="text-body-2 font-weight-medium">{{ product?.sold_channel || "-" }} / {{ formatCurrency(product?.sold_price) }} บาท</div>
-                  </v-sheet>
-                </v-col>
-              </v-row>
-            </v-col>
 
-            <v-col cols="12" lg="4">
-              <v-sheet rounded="lg" color="panel" class="pa-4 fill-height">
-                <div class="text-body-2 font-weight-medium mb-2">รูปปกตอนนี้</div>
-                <v-sheet
-                  v-if="currentCoverImageUrl"
-                  rounded="lg"
-                  color="surface"
-                  border
-                  class="overflow-hidden mb-3"
-                >
-                  <v-img :src="currentCoverImageUrl" alt="product-cover-preview" height="208" cover />
-                </v-sheet>
-                <v-sheet
-                  v-else
-                  rounded="lg"
-                  color="surface"
-                  border
-                  height="208"
-                  class="d-flex align-center justify-center text-body-2 text-medium-emphasis mb-3"
-                >
-                  ยังไม่มีรูปปกในตอนนี้
-                </v-sheet>
-                <div class="text-caption text-medium-emphasis">SKU: {{ product?.sku || "-" }}</div>
-                <div class="text-caption text-medium-emphasis">ลิงก์สินค้าที่ระบบจะสร้างให้: {{ slugPreview || "-" }}</div>
-                <div class="text-caption text-medium-emphasis">หากต้องการเปลี่ยนการแสดงผลบนหน้าเว็บ ให้ไปที่หน้ารายการสินค้า</div>
-              </v-sheet>
-            </v-col>
-          </v-row>
-        </v-card-text>
-      </v-card>
-    </template>
+    <ProductEditorForm
+      ref="editorForm"
+      v-model:seo-panel-open="seoPanelOpen"
+      save-label="บันทึกการแก้ไข"
+      :product="product"
+      :save-loading="loading"
+      :load-error="loadError"
+      :page-loading="pageLoading"
+      :confirm-replace-images="confirmReplaceImages"
+      :category-options="categoryOptions"
+      :brand-options="brandOptions"
+      :brand-loading="brandLoading"
+      :taxonomy-error="taxonomyError"
+      :taxonomy-refresh-loading="taxonomyRefreshing"
+      :slug="slugPreview"
+      :cover-url="derivedCoverImageUrl"
+      :image-count="imageEntries.length"
+      :cost-price="parsePriceInput(values.cost_price)"
+      :sell-price="parsePriceInput(values.sell_price)"
+      :preview-urls="existingPreviewUrls"
+      @cancel="goBack"
+      @submit="submit()"
+      @retry-load="hydrateForm"
+      @refresh-taxonomy="refreshTaxonomy"
+      @select-images="onDetailSelected"
+      @reorder-previews="reorderExistingImages"
+      @remove-preview="removeDetailImage"
+    >
+      <template #notices>
+        <UiNotice v-if="unreadableCondition" tone="warn">
+          สภาพสินค้าเดิมคือ <b>"{{ unreadableCondition }}"</b> ซึ่งแปลงเป็นคะแนนไม่ได้ ฟอร์มจึงขึ้นค่าเริ่มต้นไว้ ตรวจคะแนนสภาพสินค้าก่อนบันทึก
+        </UiNotice>
+      </template>
+      <template #status>
+        <span v-if="isDirty" class="is-dirty"><v-icon icon="mdi-alert-outline" size="16" />มีการแก้ไขที่ยังไม่ได้บันทึก</span>
+        <span v-else>ยังไม่มีการแก้ไข</span>
+      </template>
+    </ProductEditorForm>
 
-    <template #warning-message>
-      สินค้านี้กำลังแสดงอยู่บนหน้าเว็บ แต่ข้อมูลยังไม่ครบ: {{ publicReadinessIssues.join(", ") }}
-    </template>
-  </product-editor-form>
+    <UiMenu ref="actionsMenu" :target="actionsTarget" label="ตัวเลือกเพิ่มเติม" @close="actionsTarget = null">
+      <UiMenuItem v-if="canCopyPost" icon="mdi-text-box-outline" label="คัดลอกข้อความโพสต์" @click="actionsMenu?.close(); openPostText()" />
+      <UiMenuItem icon="mdi-content-copy" label="คัดลอกเป็นสินค้าใหม่" :to="copyLink" @click="actionsMenu?.close()" />
+    </UiMenu>
+    <PostTextDialog ref="postDialog" :has-unsaved-changes="isDirty" />
 
     <ConfirmDialog
       :model-value="leaveDialogOpen"
@@ -682,15 +526,17 @@ onBeforeUnmount(() => {
       @confirm="settleLeave(true)"
       @cancel="settleLeave(false)"
     />
-
     <ConfirmDialog
       :model-value="replaceDialogOpen"
       title="แทนที่รูปเดิม?"
-      text="รูปเดิมทั้งหมดจะถูกแทนที่ด้วยรูปใหม่"
+      :text="`รูปเดิมทั้งหมด ${imageEntries.length} รูปจะถูกแทนที่ด้วยรูปใหม่`"
       confirm-label="แทนที่รูป"
-      icon="mdi-image-refresh-outline"
       @confirm="settleReplaceImages(true)"
       @cancel="settleReplaceImages(false)"
     />
   </div>
 </template>
+
+<style scoped>
+.edit-sub { display: inline-flex; align-items: center; gap: 8px; }
+</style>

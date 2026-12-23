@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, useId } from "vue"
 import { useField } from "vee-validate"
+import FieldLabel from "./FieldLabel.vue"
 
 defineOptions({ inheritAttrs: false })
 
@@ -48,8 +49,8 @@ const errorMessage = computed(() => {
 </script>
 
 <template>
-<div class="rbc-form-field">
-  <label v-if="label" :for="fieldId" class="rbc-form-field__label">{{ label }}</label>
+<div class="rbc-form-field" :data-field="name">
+  <label v-if="label" :for="fieldId" class="rbc-form-field__label"><FieldLabel :text="label" /></label>
   <v-text-field
     :id="fieldId"
     v-bind="$attrs"

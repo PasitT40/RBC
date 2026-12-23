@@ -143,6 +143,22 @@ async function processImage(
   };
 }
 
+/** ห่อผลลัพธ์จาก processImage กลับเป็นไฟล์ชื่อเดิม นามสกุลตามชนิดใหม่ */
+function toProcessedFile(sourceFile: File, blob: Blob): File {
+  const fileStem = sourceFile.name.replace(/\.[^.]+$/, "") || "image";
+  const extension =
+    blob.type === "image/png"
+      ? "png"
+      : blob.type === "image/webp"
+        ? "webp"
+        : sourceFile.name.split(".").pop() || "jpg";
+
+  return new File([blob], `${fileStem}.${extension}`, {
+    type: blob.type || sourceFile.type,
+    lastModified: sourceFile.lastModified,
+  });
+}
+
 async function validateImageFile(
   file: File,
   constraint: ImageConstraint
@@ -164,5 +180,5 @@ async function validateImageFile(
 }
 
 export function useImageUpload() {
-  return { processImage, validateImageFile };
+  return { processImage, toProcessedFile, validateImageFile };
 }

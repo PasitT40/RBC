@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, useId } from "vue";
 import { useField } from "vee-validate";
+import FieldLabel from "./FieldLabel.vue";
 
 defineOptions({ inheritAttrs: false });
 
@@ -26,6 +27,7 @@ const modelValue = defineModel<number | null>({
 });
 
 const fieldId = useId();
+const plainLabel = computed(() => props.label.replace(/\s*(\(.*\))?\s*\*?$/, ""));
 const hasFieldName = computed(() => Boolean(props.name));
 const field = props.name
   ? useField<number | null>(() => props.name as string)
@@ -68,57 +70,32 @@ const increment = () => {
 </script>
 
 <template>
-  <div class="vee-number-stepper">
-    <label v-if="props.label" :for="fieldId" class="rbc-section-label mb-2 d-block">{{ props.label }}</label>
-    <div class="vee-number-stepper__controls">
-      <v-btn
-        icon="mdi-minus"
-        :aria-label="`ลด${props.label}`"
-        variant="tonal"
-        color="primary"
-        size="36"
-        :disabled="decrementDisabled"
-        @click="decrement"
-      />
-      <v-text-field
+  <div class="rbc-form-field" :data-field="name">
+    <label v-if="label" :for="fieldId" class="rbc-form-field__label"><FieldLabel :text="label" /></label>
+    <div class="stepper">
+      <UiButton icon-only icon="mdi-minus" :aria-label="`ลด${plainLabel}`" :disabled="decrementDisabled" @click="decrement" />
+      <input
         :id="fieldId"
-        :aria-describedby="`${fieldId}-hint`"
         v-bind="$attrs"
-        :model-value="displayValue"
+        class="rbc-input rbc-num"
+        role="spinbutton"
         readonly
-        hide-details
-        variant="outlined"
-        density="comfortable"
-        class="vee-number-stepper__display"
-      />
-      <v-btn
-        icon="mdi-plus"
-        :aria-label="`เพิ่ม${props.label}`"
-        variant="tonal"
-        color="primary"
-        size="36"
-        :disabled="incrementDisabled"
-        @click="increment"
-      />
+        :value="displayValue"
+        :aria-valuenow="numericValue"
+        :aria-valuemin="min"
+        :aria-valuemax="max"
+        :aria-describedby="`${fieldId}-hint`"
+        @keydown.up.prevent="increment"
+        @keydown.down.prevent="decrement"
+      >
+      <UiButton icon-only icon="mdi-plus" :aria-label="`เพิ่ม${plainLabel}`" :disabled="incrementDisabled" @click="increment" />
     </div>
-    <div :id="`${fieldId}-hint`" class="tw:text-xs tw:text-slate-500 tw:mt-2">
-      {{ props.hint || `ปรับได้ตั้งแต่ ${props.min.toFixed(1)} ถึง ${props.max.toFixed(1)} ทีละ ${props.step.toFixed(1)}` }}
-    </div>
-    <div v-if="errorMessage" class="text-caption text-error mt-1">{{ errorMessage }}</div>
+    <div v-if="errorMessage" class="rbc-errmsg" role="alert"><v-icon icon="mdi-alert-circle-outline" size="16" /><span>{{ errorMessage }}</span></div>
+    <div :id="`${fieldId}-hint`" class="rbc-hint"><slot name="hint" :value="numericValue">{{ hint || `ปรับได้ตั้งแต่ ${min.toFixed(1)} ถึง ${max.toFixed(1)} ทีละ ${step.toFixed(1)}` }}</slot></div>
   </div>
 </template>
 
 <style scoped>
-.vee-number-stepper__controls {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  gap: 8px;
-  align-items: center;
-}
-
-.vee-number-stepper__display :deep(input) {
-  text-align: center;
-  font-size: 18px;
-  font-weight: 700;
-}
+.stepper { display: grid; grid-template-columns: var(--rbc-ctl) minmax(0, 1fr) var(--rbc-ctl); gap: 6px; }
+.stepper .rbc-input { text-align: center; font-weight: 600; font-size: 16px; }
 </style>

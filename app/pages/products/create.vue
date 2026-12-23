@@ -4,9 +4,11 @@ import * as yup from "yup";
 import ConfirmDialog from "~/components/ConfirmDialog.vue";
 import { useUnsavedChangesGuard } from "~/composables/useUnsavedChangesGuard";
 import { parsePriceInput, snapshotForm } from "~/utils/productForm";
+import { DRAFT_FIELDS } from "~/utils/productDraft";
+import { formatDateShort, formatTime } from "~/utils/format";
 import ProductEditorForm from "../../components/products/ProductEditorForm.vue";
 import { normalizeProductCondition } from "../../composables/firestore/condition";
-import { getPublicProductIssues, normalizeProductSlug } from "../../composables/firestore/publication";
+import { normalizeProductSlug } from "../../composables/firestore/publication";
 
 type SelectOption = {
   title: string;
@@ -114,7 +116,7 @@ const schema = yup.object({
   show: yup.boolean().default(true),
 });
 
-const { handleSubmit, setFieldValue, setValues, values, resetForm } = useForm<ProductCreateFormValues>({
+const { handleSubmit, setFieldValue, setFieldError, setValues, validateField, errors, values, resetForm } = useForm<ProductCreateFormValues>({
   validationSchema: schema,
   initialValues: {
     name: "",
@@ -152,28 +154,8 @@ const brandOptions = computed<SelectOption[]>(() =>
 );
 
 const slugPreview = computed(() => normalizeProductSlug(values.name ?? ""));
-const skuPreview = "ระบบจะสร้างให้อัตโนมัติเมื่อบันทึก";
-const derivedCoverImageLabel = computed(() => {
-  const firstSlot = detailImageSlots.value.find((item) => item.file);
-  return firstSlot?.file?.name || "";
-});
-
-const publicReadinessIssues = computed(() =>
-  getPublicProductIssues({
-    name: values.name,
-    slug: slugPreview.value,
-    category_id: values.category_id,
-    brand_id: values.brand_id,
-    cost_price: parsePriceInput(values.cost_price),
-    sell_price: parsePriceInput(values.sell_price),
-    condition: values.condition,
-    shutter: values.shutter || null,
-    defect_detail: values.defect_detail,
-    free_gift_detail: values.free_gift_detail,
-    images: normalizeFiles(values.image_files).map((file) => file.name),
-    show: values.show,
-  })
-);
+const coverUrl = computed(() => detailImageSlots.value.find((item) => item.file)?.preview ?? "");
+const imageCount = computed(() => normalizeFiles(values.image_files).length);
 
 const revokePreview = (url: string) => {
   if (url) URL.revokeObjectURL(url);
@@ -216,10 +198,10 @@ const refreshTaxonomy = async () => {
       brandMappings.value = [];
     }
     taxonomyError.value = "";
-    appToast.success("รีเฟรชหมวดหมู่และแบรนด์สำเร็จ");
+    appToast.success("โหลดรายการใหม่แล้ว");
   } catch (error) {
     console.error("รีเฟรชหมวดหมู่และแบรนด์ไม่สำเร็จ", error);
-    appToast.error(error, "รีเฟรชหมวดหมู่และแบรนด์ไม่สำเร็จ");
+    appToast.error(error, "โหลดหมวดหมู่และแบรนด์ไม่สำเร็จ");
   } finally {
     taxonomyRefreshing.value = false;
   }
@@ -279,10 +261,85 @@ watch(
   }
 );
 
-const initialSnapshot = snapshotForm(values);
-const { leaveDialogOpen, settleLeave } = useUnsavedChangesGuard(
-  () => !isSaved.value && snapshotForm(values) !== initialSnapshot
-);
+// เลือกซ่อนไว้ก่อนแล้วไม่ต้องมีรูป ข้อความเตือนเรื่องรูปที่ค้างอยู่ต้องหายไปด้วย
+watch(() => values.show, () => {
+  if (errors.value.image_files) void validateField("image_files");
+});
+
+/* ---------- ร่างอัตโนมัติ (เฉพาะข้อความ และไม่ใช้กับหน้าคัดลอก) ---------- */
+const draft = useProductDraft();
+const isCopy = computed(() => typeof route.query.copyFrom === "string" && route.query.copyFrom !== "");
+const isDraftReady = ref(false);
+const isFromDraft = ref(false);
+const taxonomyHint = ref("");
+
+const pickText = () => Object.fromEntries(DRAFT_FIELDS.map((field) => [field, values[field]]));
+const initialText = snapshotForm(pickText());
+const textSnapshot = computed(() => snapshotForm(pickText()));
+
+watch(textSnapshot, (snapshot) => {
+  if (!isDraftReady.value || isCopy.value || isHydrating.value || isSaved.value) return;
+  if (snapshot === initialText && !draft.found.value) draft.clear();
+  else draft.schedule(pickText());
+});
+
+const resumeDraft = async () => {
+  const saved = draft.resume();
+  if (!saved) return;
+  const { category_id: categoryId = "", brand_id: brandId = "", ...texts } = saved.values;
+
+  isHydrating.value = true;
+  try {
+    const hasCategory = categoryOptions.value.some((item) => item.value === categoryId);
+    let hasBrand = false;
+    if (hasCategory) {
+      try {
+        await loadBrands(String(categoryId));
+        hasBrand = brandMappings.value.some((item) => item.brand_id === brandId);
+      } catch (error) {
+        console.error("โหลดแบรนด์ไม่สำเร็จ", error);
+        taxonomyError.value = appToast.resolveErrorMessage(error, "โหลดแบรนด์ไม่สำเร็จ");
+      }
+    }
+    if (!taxonomyError.value && ((categoryId && !hasCategory) || (brandId && !hasBrand))) {
+      taxonomyHint.value = "หมวดหมู่หรือแบรนด์ในร่างไม่มีแล้ว เลือกใหม่";
+    }
+    setValues({ ...texts, category_id: hasCategory ? String(categoryId) : "", brand_id: hasBrand ? String(brandId) : "" } as Partial<ProductCreateFormValues>, false);
+    if (texts.seo_title || texts.seo_description || texts.seo_image) seoPanelOpen.value = true;
+    isFromDraft.value = true;
+    await nextTick();
+  } finally {
+    isHydrating.value = false;
+  }
+  appToast.success("กรอกต่อจากร่างแล้ว อย่าลืมเลือกรูปใหม่");
+};
+
+const discardDraft = () => {
+  draft.clear();
+  // ถ้าเริ่มกรอกไปก่อนแล้ว ให้เก็บข้อความที่อยู่บนหน้าจอต่อเลย
+  if (textSnapshot.value !== initialText) draft.schedule(pickText());
+  appToast.success("เริ่มกรอกใหม่ ลบร่างเดิมแล้ว");
+};
+
+const draftStatus = computed(() => {
+  if (isCopy.value) return "หน้านี้ไม่บันทึกร่าง กรอกแล้วกดบันทึกสินค้าให้เสร็จในครั้งเดียว";
+  if (draft.unavailable.value) return "เครื่องนี้บันทึกร่างไม่ได้ กรอกแล้วกดบันทึกสินค้าให้เสร็จในครั้งเดียว";
+  if (draft.found.value) return "เลือกว่าจะกรอกต่อหรือเริ่มใหม่ก่อน ระบบจึงจะบันทึกร่างให้";
+  if (draft.savedAt.value) return `บันทึกร่างในเครื่องนี้แล้ว ${formatTime(draft.savedAt.value)} น. (ไม่รวมรูป)`;
+  return "ระบบจะบันทึกร่างให้อัตโนมัติระหว่างกรอก";
+});
+
+const LEAVE_TEXT = "ข้อมูลที่แก้ไว้ในหน้านี้ยังไม่ได้บันทึก ถ้าออกตอนนี้ข้อมูลจะหายไป";
+const leaveText = ref(LEAVE_TEXT);
+const { leaveDialogOpen, settleLeave } = useUnsavedChangesGuard(() => {
+  if (isSaved.value) return false;
+  const hasText = textSnapshot.value !== initialText;
+  const isTextKept = !hasText || (!isCopy.value && draft.flush());
+  leaveText.value = hasText && isTextKept ? "ร่างข้อความถูกเก็บไว้แล้ว แต่รูปที่เลือกจะหายไป" : imageCount.value && !hasText ? "รูปที่เลือกไว้จะหายไป" : LEAVE_TEXT;
+  return !isTextKept || imageCount.value > 0;
+});
+
+const editorForm = ref<InstanceType<typeof ProductEditorForm> | null>(null);
 
 const goBack = () => {
   router.push("/products");
@@ -296,12 +353,14 @@ const submit = handleSubmit(async (formValues) => {
   const selectedBrand = brandMappings.value.find((item) => item.brand_id === formValues.brand_id);
 
   if (!selectedCategory || !selectedBrand) {
-    appToast.error("เลือกหมวดหมู่และแบรนด์ให้ครบก่อนบันทึก");
+    setFieldError(selectedCategory ? "brand_id" : "category_id", "รายการนี้ใช้ไม่ได้แล้ว กรุณาเลือกใหม่");
+    void editorForm.value?.showErrors();
     return;
   }
 
   if (copySourceSlug.value && slugPreview.value === copySourceSlug.value) {
-    appToast.error("ชื่อสินค้ายังซ้ำกับสินค้าต้นทาง กรุณาแก้ชื่อก่อนบันทึก");
+    setFieldError("name", "ชื่อยังซ้ำกับสินค้าต้นทาง แก้ชื่อก่อนบันทึก");
+    void editorForm.value?.showErrors();
     return;
   }
 
@@ -332,21 +391,17 @@ const submit = handleSubmit(async (formValues) => {
       show: Boolean(formValues.show),
     });
 
-    appToast.success(`สร้างสินค้าสำเร็จ (${created.sku})`);
     isSaved.value = true;
+    if (!isCopy.value) draft.clear();
+    appToast.success(`เพิ่มสินค้าแล้ว (${created.sku})`);
     router.push("/products");
   } catch (error) {
-    console.error("สร้างสินค้าไม่สำเร็จ", error);
-    appToast.error(error, "สร้างสินค้าไม่สำเร็จ");
+    console.error("เพิ่มสินค้าไม่สำเร็จ", error);
+    appToast.error(error, "เพิ่มสินค้าไม่สำเร็จ");
   } finally {
     loading.value = false;
   }
-}, ({ errors: submitErrors }) => {
-  // ช่อง SEO อยู่ในแผงที่พับไว้ ถ้าไม่เปิดให้ ผู้ใช้จะไม่เห็นว่าผิดตรงไหน
-  if (submitErrors.seo_image) seoPanelOpen.value = true;
-  const firstError = Object.values(submitErrors)[0];
-  appToast.error(typeof firstError === "string" ? firstError : "เช็กข้อมูลที่ยังกรอกไม่ครบอีกนิด");
-});
+}, () => editorForm.value?.showErrors());
 
 const prefillFromProduct = async (sourceId: string) => {
   const source = await getProductById(sourceId);
@@ -388,11 +443,16 @@ onMounted(async () => {
     taxonomyError.value = appToast.resolveErrorMessage(error, "โหลดหมวดหมู่ไม่สำเร็จ");
   }
 
-  const sourceId = typeof route.query.copyFrom === "string" ? route.query.copyFrom : "";
-  if (!sourceId) return;
+  if (!isCopy.value) {
+    draft.load();
+    // กรอกไปก่อนที่หมวดหมู่จะโหลดเสร็จ ก็ต้องเก็บร่างไว้ด้วย
+    if (textSnapshot.value !== initialText) draft.schedule(pickText());
+    isDraftReady.value = true;
+    return;
+  }
 
   try {
-    await prefillFromProduct(sourceId);
+    await prefillFromProduct(String(route.query.copyFrom));
   } catch (error) {
     console.error("คัดลอกข้อมูลสินค้าไม่สำเร็จ", error);
     appToast.error(`คัดลอกข้อมูลสินค้าไม่สำเร็จ: ${appToast.resolveErrorMessage(error, "กรุณาลองใหม่")}`);
@@ -400,6 +460,8 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  if (!isSaved.value && !isCopy.value) draft.flush();
+  isDraftReady.value = false;
   detailImageSlots.value.forEach((item) => revokePreview(item.preview));
   resetForm();
 });
@@ -407,66 +469,52 @@ onBeforeUnmount(() => {
 
 <template>
   <div>
-    <TopbarTeleport to="#rbc-topbar-subtitle">
-      <span>กรอกข้อมูลสินค้าใหม่</span>
-    </TopbarTeleport>
-    <product-editor-form
-    :save-loading="loading"
-    :category-options="categoryOptions"
-    :brand-options="brandOptions"
-    :brand-disabled="!values.category_id"
-    :brand-loading="brandLoading"
-    :taxonomy-error="taxonomyError"
-    v-model:seo-panel-open="seoPanelOpen"
-    :taxonomy-refresh-loading="taxonomyRefreshing"
-    :slug-preview="slugPreview"
-    :copy-source-slug="copySourceSlug"
-    :sku-value="skuPreview"
-    :public-readiness-issues="publicReadinessIssues"
-    :hidden-info-message="'สินค้านี้จะถูกบันทึกแบบซ่อนไว้ก่อน และค่อยเปิดแสดงบนหน้าเว็บภายหลังได้'"
-    :publish-active="values.show"
-    :image-hint="`รูปแรกจะถูกใช้เป็นรูปปกอัตโนมัติ${derivedCoverImageLabel ? ` ตอนนี้รูปปกคือ ${derivedCoverImageLabel}` : ''}`"
-    :cost-price="parsePriceInput(values.cost_price)"
-    :sell-price="parsePriceInput(values.sell_price)"
-    @cancel="goBack"
-    @submit="submit()"
-    @refresh-taxonomy="refreshTaxonomy"
-    @select-images="onDetailSelected"
-  >
-    <template #summary>
-      <v-alert v-if="copySourceName" type="info" variant="tonal" class="mb-6">
-        คัดลอกจาก "{{ copySourceName }}" แล้ว กรุณาแก้ชื่อ ใส่รูป และกรอกตำหนิของเครื่องนี้ใหม่
-      </v-alert>
-    </template>
-    <template #top-aside>
-      <v-sheet rounded="lg" color="panel-soft" class="pa-4 fill-height">
-        <v-row align="center">
-          <v-col cols="12" sm="8">
-            <div class="text-body-2 font-weight-medium">แสดงบนหน้าเว็บ</div>
-            <div class="text-caption text-medium-emphasis">ถ้ายังเตรียมข้อมูลไม่ครบ สามารถซ่อนไว้ก่อนได้</div>
-          </v-col>
-          <v-col cols="12" sm="4" class="d-flex justify-end">
-            <form-vee-switch
-              name="show"
-              aria-label="แสดงบนหน้าเว็บ"
-              color="primary"
-              inset
-              hide-details
-            />
-          </v-col>
-          <v-col cols="12">
-            <div class="text-caption text-medium-emphasis">SKU: {{ skuPreview }}</div>
-            <div class="text-caption text-medium-emphasis">ลิงก์สินค้าที่ระบบจะสร้างให้: {{ slugPreview || "-" }}</div>
-          </v-col>
-        </v-row>
-      </v-sheet>
-    </template>
-  </product-editor-form>
+    <TopbarTeleport to="#rbc-topbar-subtitle"><span>{{ isCopy ? "คัดลอกจากสินค้าเดิม" : "กรอกข้อมูลสินค้าใหม่" }}</span></TopbarTeleport>
+
+    <ProductEditorForm
+      ref="editorForm"
+      v-model:seo-panel-open="seoPanelOpen"
+      save-label="บันทึกสินค้า"
+      :save-loading="loading"
+      :category-options="categoryOptions"
+      :brand-options="brandOptions"
+      :brand-loading="brandLoading"
+      :taxonomy-error="taxonomyError"
+      :taxonomy-hint="taxonomyHint"
+      :taxonomy-refresh-loading="taxonomyRefreshing"
+      :slug="slugPreview"
+      :copy-source-slug="copySourceSlug"
+      :cover-url="coverUrl"
+      :image-count="imageCount"
+      :image-hint="isFromDraft ? 'ร่างไม่ได้เก็บรูปไว้ เลือกรูปของสินค้านี้ใหม่' : ''"
+      :cost-price="parsePriceInput(values.cost_price)"
+      :sell-price="parsePriceInput(values.sell_price)"
+      @cancel="goBack"
+      @submit="submit()"
+      @refresh-taxonomy="refreshTaxonomy"
+      @select-images="onDetailSelected"
+    >
+      <template #notices>
+        <UiNotice v-if="draft.found.value" tone="info" icon="mdi-content-save-outline">
+          <b>มีร่างที่กรอกค้างไว้</b> บันทึกเมื่อ {{ formatDateShort(draft.found.value.saved_at) }} เวลา {{ formatTime(draft.found.value.saved_at) }} น.
+          {{ draft.found.value.values.name ? `ชื่อสินค้า "${draft.found.value.values.name}"` : "ยังไม่ได้ตั้งชื่อ" }}<br>
+          ร่างเก็บเฉพาะข้อความ <b>รูปต้องเลือกใหม่</b>
+          <template #actions>
+            <UiButton size="sm" @click="discardDraft">เริ่มใหม่</UiButton>
+            <UiButton size="sm" variant="primary" @click="resumeDraft">กรอกต่อ</UiButton>
+          </template>
+        </UiNotice>
+        <UiNotice v-if="copySourceName" tone="info" icon="mdi-content-copy">
+          คัดลอกจาก <b>"{{ copySourceName }}"</b> แล้ว แก้ชื่อ ใส่รูป และกรอกตำหนิของเครื่องนี้ใหม่ รูป ตำหนิ และจำนวนชัตเตอร์ของเครื่องเดิมไม่ได้คัดลอกมา
+        </UiNotice>
+      </template>
+      <template #status><span :class="draft.unavailable.value && 'is-phone'">{{ draftStatus }}</span></template>
+    </ProductEditorForm>
 
     <ConfirmDialog
       :model-value="leaveDialogOpen"
       title="ออกโดยไม่บันทึก?"
-      text="ข้อมูลที่แก้ไว้ในหน้านี้ยังไม่ได้บันทึก ถ้าออกตอนนี้ข้อมูลจะหายไป"
+      :text="leaveText"
       confirm-label="ออกโดยไม่บันทึก"
       cancel-label="อยู่หน้านี้ต่อ"
       @confirm="settleLeave(true)"

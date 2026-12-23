@@ -4,10 +4,12 @@ export const DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export const DRAFT_FIELDS = [
   "name", "category_id", "brand_id", "condition", "shutter", "cost_price", "sell_price",
-  "defect_detail", "free_gift_detail", "tiktok_url", "seo_title", "seo_description",
+  "defect_detail", "free_gift_detail", "tiktok_url", "seo_title", "seo_description", "seo_image",
+  // ต้องจำด้วย ไม่อย่างนั้นสินค้าที่ตั้งใจซ่อนไว้จะกลับมาเปิดแสดงบนหน้าเว็บ
+  "show",
 ] as const;
 
-export type ProductDraft = { saved_at: number; values: Partial<Record<(typeof DRAFT_FIELDS)[number], string | number>> };
+export type ProductDraft = { saved_at: number; values: Partial<Record<(typeof DRAFT_FIELDS)[number], string | number | boolean>> };
 type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
 
 /** dev กับ prod อาจเปิดจากที่อยู่เดียวกัน จึงต้องแยกตามฐานข้อมูลด้วย */
@@ -17,8 +19,8 @@ export const pickDraftValues = (source: Record<string, unknown>): ProductDraft["
   const values: ProductDraft["values"] = {};
   for (const field of DRAFT_FIELDS) {
     const value = source[field];
-    if (typeof value === "string" ? value.trim() : typeof value === "number" && Number.isFinite(value)) {
-      values[field] = value as string | number;
+    if (typeof value === "string" ? value.trim() : typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) {
+      values[field] = value as string | number | boolean;
     }
   }
   return values;
