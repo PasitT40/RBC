@@ -27,10 +27,14 @@ Use these as the default command set for day-to-day work:
 - `yarn data:reseed` - reseed the dev dataset
 - `yarn data:reseed:verify` - reseed dev data and run verification steps
 - `yarn deploy:hosting:prod` - build and deploy Hosting to the separate production site
-- `yarn deploy:backoffice:prod` - build and deploy Hosting + public API + indexes + rules + storage
+- `yarn deploy:backoffice:prod` - build and deploy Hosting, public API, Firestore rules and indexes, and storage rules, for production only
 - `yarn deploy:hosting:dev` - build and deploy Hosting for the dev environment
-- `yarn deploy:backoffice:dev` - build and deploy Hosting + public API for the dev environment
-- `yarn deploy:public-api` - deploy all public API functions with explicit dev/prod database bindings
+- `yarn deploy:backoffice:dev` - build and deploy Hosting, public API, and Firestore rules and indexes, for dev only
+- `yarn deploy:public-api:dev` / `yarn deploy:public-api:prod` - deploy the public API for one environment
+- `yarn deploy:firestore:dev` / `yarn deploy:firestore:prod` - deploy Firestore rules and indexes for one database
+- `yarn deploy:storage:dev` / `yarn deploy:storage:prod` - deploy storage rules for one bucket
+- `yarn test:scripts` - test the backfill and backup helpers without connecting to Firebase
+- `yarn data:backfill-product-search` / `yarn data:backfill-product-condition` - dry run by default; add `--execute` to write. A backup is saved in `.data/backups` and can be put back with `--restore <file>`. Production also needs `APP_ENV=production` and `--allow-production`
 
 ## Firebase configuration
 

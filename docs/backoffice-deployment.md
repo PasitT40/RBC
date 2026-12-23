@@ -79,8 +79,12 @@ yarn deploy:backoffice:prod
 Public API only:
 
 ```bash
-yarn deploy:public-api
+yarn deploy:public-api:prod
 ```
+
+Each deploy command reaches one environment. Use the matching `:dev` command for development.
+When a release needs a new index or a data backfill, do not deploy all at once. Follow the
+rollout order in [`phase8-public-api-contract.md`](./phase8-public-api-contract.md).
 
 ## Public API environment split
 
