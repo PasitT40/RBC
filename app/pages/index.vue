@@ -1,273 +1,185 @@
-<script lang="ts" setup>
+<script setup lang="ts">
 import LoadError from "~/components/LoadError.vue";
-import { useThemeMode } from "~/composables/useThemeMode";
-import { CHART_THEME, chartTooltipStyle } from "~/utils/chartTheme";
+import TodoCards from "~/components/overview/TodoCards.vue";
+import BrandBars from "~/components/sales/BrandBars.vue";
+import SalesFigures from "~/components/sales/SalesFigures.vue";
+import SalesTrendChart from "~/components/sales/SalesTrendChart.vue";
+import type { PageCursor, ProductRecord } from "~/composables/firestore/types";
+import { formatDateLong, formatDateRange, formatDateShort, formatMoney } from "~/utils/format";
+import type { SalesPeriod } from "~/utils/salesPeriod";
 
-type ChartRow = {
-  Product: string;
-  qty: number;
-  amount: number;
-};
-
-const dashboard = useDashboard();
-const appToast = useAppToast();
-const { mode } = useThemeMode();
-
-const dashboardStats = computed(() => dashboard.dashboardStats.value);
-// null = ระบบไม่มีข้อมูลนี้ในช่วงเวลาที่เลือก (ต่างจาก 0) ส่วนเอกสารสรุปที่ยังไม่มีเลยนับเป็น 0
-const totalProducts = computed(() => (dashboardStats.value ? dashboardStats.value.total_products : 0));
-const totalSold = computed(() => dashboardStats.value?.total_sales_count ?? 0);
-const totalReserved = computed(() => (dashboardStats.value ? dashboardStats.value.reserved_products : 0));
-const totalCostAmount = computed(() => Number(dashboardStats.value?.total_cost_amount ?? 0));
-const totalSalesAmount = computed(() => Number(dashboardStats.value?.total_sales_amount ?? 0));
-const totalProfitAmount = computed(() => Number(dashboardStats.value?.total_profit_amount ?? 0));
-
-const formatInteger = (value: number | null | undefined) =>
-  value === null || value === undefined ? "–" : Number(value).toLocaleString("th-TH");
-
-const formatCurrency = (value: number | null | undefined) =>
-  `฿ ${Number(value ?? 0).toLocaleString("th-TH")}`;
-
-const profitToneClass = computed(() =>
-  totalProfitAmount.value < 0 ? "text-error" : "text-success"
-);
-
-const chartRows = computed<ChartRow[]>(() =>
-  dashboard.brandSeries.value.map((item) => ({
-    Product: item.label,
-    qty: item.qty,
-    amount: item.amount,
-  }))
-);
-
-const hasChartRows = computed(() => chartRows.value.length > 0);
-
-const chartColors = computed(() => CHART_THEME[mode.value]);
-
-const chartOption = computed(() => ({
-  tooltip: {
-    trigger: "axis",
-    axisPointer: { type: "shadow", shadowStyle: { color: chartColors.value.shadow } },
-    ...chartTooltipStyle(mode.value),
-  },
-  dataset: {
-    dimensions: ["Product", "qty", "amount"],
-    source: chartRows.value,
-  },
-  xAxis: {
-    type: "category",
-    axisLabel: { color: chartColors.value.text },
-    axisLine: { lineStyle: { color: chartColors.value.axis } },
-  },
-  yAxis: {
-    axisLabel: { color: chartColors.value.text },
-    splitLine: { lineStyle: { color: chartColors.value.split } },
-  },
-  series: [
-    {
-      type: "bar",
-      encode: { x: "Product", y: "amount" },
-      name: "มูลค่ายอดขาย",
-      itemStyle: { color: chartColors.value.bar },
-    },
-  ],
-}));
-
-// Period selector
-type Period = "all" | "month" | "3m" | "year";
-
-const PERIODS: Array<{ label: string; value: Period }> = [
-  { label: "ทั้งหมด", value: "all" },
-  { label: "เดือนนี้", value: "month" },
-  { label: "3 เดือน", value: "3m" },
-  { label: "ปีนี้", value: "year" },
+const PERIODS: { value: SalesPeriod; label: string }[] = [
+  { value: "month", label: "เดือนนี้" },
+  { value: "3m", label: "3 เดือน" },
+  { value: "year", label: "ปีนี้" },
+  { value: "all", label: "ทั้งหมด" },
 ];
 
-const selectedPeriod = ref<Period>("all");
-const isAllTime = computed(() => selectedPeriod.value === "all");
+const appToast = useAppToast();
+const { getProductsPage } = useProductsFirestore();
+const reservations = useReservationRecords();
+const {
+  period, setPeriod, loading, error, load, now, dates, stock, isStockLoaded, loadStock,
+  totals, previousTotals, undatedCount, brands, months, recentOrders,
+} = useDashboard();
 
-const setPeriod = (period: Period) => {
-  selectedPeriod.value = period;
-  const now = new Date();
-  const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-  if (period === "all") {
-    dashboard.month.value = "";
-    dashboard.fromMonth.value = "";
-    dashboard.toMonth.value = "";
-  } else if (period === "month") {
-    dashboard.month.value = currentMonth;
-    dashboard.fromMonth.value = "";
-    dashboard.toMonth.value = "";
-  } else if (period === "3m") {
-    const d = new Date(now.getFullYear(), now.getMonth() - 2, 1);
-    dashboard.fromMonth.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-    dashboard.toMonth.value = currentMonth;
-    dashboard.month.value = "";
-  } else {
-    dashboard.fromMonth.value = `${now.getFullYear()}-01`;
-    dashboard.toMonth.value = currentMonth;
-    dashboard.month.value = "";
+// วันที่บนเครื่องผู้ใช้อาจไม่ตรงกับวันที่ generate หน้าเว็บ จึงรอให้ mount ก่อน
+const today = ref("");
+const periodLabel = computed(() => PERIODS.find((item) => item.value === period.value)?.label ?? "");
+const caption = computed(() => {
+  if (!today.value) return "";
+  if (!dates.value) return "รวมทุกช่วงเวลา ไม่มีการเทียบ";
+  const { current, previous } = dates.value;
+  return `${formatDateRange(current.from, current.to)} เทียบกับ ${formatDateRange(previous.from, previous.to)}`;
+});
+const hasSales = computed(() => totals.value.count > 0);
+const hasAnyMonth = computed(() => months.value.some((row) => row.count > 0));
+
+/* ---------- ต้องทำ: แยกจากยอดขาย โหลดพลาดส่วนหนึ่งอีกส่วนยังใช้ได้ ---------- */
+const unsold = shallowRef<ProductRecord[]>([]);
+const todoStatus = ref<"loading" | "ready" | "error">("loading");
+
+const loadTodo = async () => {
+  todoStatus.value = "loading";
+  try {
+    const all: ProductRecord[] = [];
+    let cursor: PageCursor;
+    // หน้าหนึ่งอาจมีแต่สินค้าที่ลบแล้วจนว่าง แต่ยังมีหน้าถัดไป
+    while (true) {
+      const page = await getProductsPage({ excludeSold: true, pageSize: 200, cursor });
+      all.push(...page.items);
+      if (!page.hasMore || !page.nextCursor) break;
+      cursor = page.nextCursor;
+    }
+    unsold.value = all;
+    todoStatus.value = "ready";
+  } catch (cause) {
+    console.error("โหลดรายการที่ต้องทำไม่สำเร็จ", cause);
+    todoStatus.value = "error";
   }
-  dashboard.loadDashboard();
 };
 
-const periodLabel = computed(() => {
-  if (selectedPeriod.value === "month") return "เดือนนี้";
-  if (selectedPeriod.value === "3m") return "3 เดือนล่าสุด";
-  if (selectedPeriod.value === "year") return "ปีนี้";
-  return "ทั้งหมด";
-});
-
-const financialCards = computed(() => [
-  {
-    key: "cost",
-    label: "ต้นทุนทั้งหมด",
-    icon: "mdi-wallet-outline",
-    color: "var(--rbc-tone-neutral)",
-    value: formatCurrency(totalCostAmount.value),
-  },
-  {
-    key: "sales",
-    label: "ยอดขายทั้งหมด",
-    icon: "mdi-cash-multiple",
-    color: "#22c55e",
-    value: formatCurrency(totalSalesAmount.value),
-  },
-  {
-    key: "profit",
-    label: "กำไรสุทธิ",
-    icon: "mdi-trending-up",
-    color: totalProfitAmount.value < 0 ? "#ef4444" : "#f97316",
-    value: formatCurrency(totalProfitAmount.value),
-  },
+const stockItems = computed(() => [
+  { label: "พร้อมขาย", value: stock.value?.active_products },
+  { label: "จอง", value: stock.value?.reserved_products },
+  { label: "แสดงบนหน้าเว็บ", value: stock.value?.visible_products },
+  { label: "สินค้าทั้งหมด", value: stock.value?.total_products },
 ]);
 
 onMounted(() => {
-  dashboard.loadDashboard();
+  today.value = formatDateLong(new Date());
+  void loadTodo();
+  void reservations.load();
+  void load();
+  loadStock().catch((cause) => console.error("โหลดจำนวนสต็อกไม่สำเร็จ", cause));
 });
 </script>
 
 <template>
   <div>
-    <TopbarTeleport to="#rbc-topbar-subtitle">
-      <span>ข้อมูล ณ วันนี้</span>
-    </TopbarTeleport>
+    <TopbarTeleport to="#rbc-topbar-subtitle"><span>{{ today }}</span></TopbarTeleport>
 
-    <TopbarTeleport to="#rbc-topbar-actions">
-      <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-        <button
-          v-for="p in PERIODS"
-          :key="p.value"
-          type="button"
-          :aria-pressed="selectedPeriod === p.value"
-          :class="['rbc-filter-chip', selectedPeriod === p.value ? 'rbc-filter-chip--active' : '']"
-          @click="setPeriod(p.value)"
-        >
-          {{ p.label }}
-        </button>
-      </div>
-    </TopbarTeleport>
+    <div class="sechead"><h2>ต้องทำ</h2><span class="sechead__cap">กดเพื่อไปยังหน้าสินค้าที่กรองไว้แล้ว</span></div>
+    <div v-if="todoStatus === 'loading'" class="todo-loading" aria-busy="true" aria-label="กำลังโหลดรายการที่ต้องทำ">
+      <div v-for="index in 3" :key="index" class="rbc-card"><div class="rbc-sk" style="width: 40%; height: 24px" /><div class="rbc-sk" /><div class="rbc-sk" style="width: 70%" /></div>
+    </div>
+    <UiNotice v-else-if="todoStatus === 'error'" tone="danger">
+      <b>โหลดรายการที่ต้องทำไม่สำเร็จ</b> ยอดขายด้านล่างยังดูได้ตามปกติ
+      <template #actions><UiButton size="sm" icon="mdi-refresh" @click="loadTodo">ลองใหม่</UiButton></template>
+    </UiNotice>
+    <TodoCards v-else :products="unsold" :reservations="reservations" />
 
-    <div class="rbc-page-container">
-      <LoadError
-        v-if="dashboard.error.value && !dashboard.loading.value"
-        class="rbc-card"
-        title="โหลดข้อมูลแดชบอร์ดไม่สำเร็จ"
-        :message="appToast.resolveErrorMessage(dashboard.error.value)"
-        @retry="dashboard.loadDashboard()"
-      />
+    <div v-if="isStockLoaded" class="stock"><span>สต็อกตอนนี้</span><span v-for="item in stockItems" :key="item.label">{{ item.label }} <b class="rbc-num">{{ formatMoney(item.value ?? 0) }}</b></span></div>
 
-      <div v-else-if="!dashboard.loading.value">
-        <!-- KPI stat cards -->
-        <v-row>
-          <v-col cols="12" sm="6" md="3">
-            <div class="rbc-stat-card" style="--color: #f97316">
-              <div class="rbc-stat-card__icon">
-                <v-icon size="22" color="#f97316">mdi-package-variant-closed</v-icon>
-              </div>
-              <div class="rbc-stat-card__label">สินค้าทั้งหมด</div>
-              <div class="rbc-stat-card__value">{{ formatInteger(totalProducts) }}</div>
-              <div class="rbc-stat-card__delta">{{ isAllTime ? "รวมทุกสถานะ" : "ดูได้เฉพาะช่วงทั้งหมด" }}</div>
-            </div>
-          </v-col>
-
-          <v-col cols="12" sm="6" md="3">
-            <div class="rbc-stat-card" style="--color: #22c55e">
-              <div class="rbc-stat-card__icon">
-                <v-icon size="22" color="#22c55e">mdi-check-circle-outline</v-icon>
-              </div>
-              <div class="rbc-stat-card__label">ขายแล้ว</div>
-              <div class="rbc-stat-card__value">{{ formatInteger(totalSold) }}</div>
-              <div class="rbc-stat-card__delta">จำนวนรายการ</div>
-            </div>
-          </v-col>
-
-          <v-col cols="12" sm="6" md="3">
-            <div class="rbc-stat-card" style="--color: #3b82f6">
-              <div class="rbc-stat-card__icon">
-                <v-icon size="22" color="#3b82f6">mdi-cart-check</v-icon>
-              </div>
-              <div class="rbc-stat-card__label">จองแล้ว</div>
-              <div class="rbc-stat-card__value">{{ formatInteger(totalReserved) }}</div>
-              <div class="rbc-stat-card__delta">{{ isAllTime ? "รอปิดขาย" : "ดูได้เฉพาะช่วงทั้งหมด" }}</div>
-            </div>
-          </v-col>
-
-          <v-col cols="12" sm="6" md="3">
-            <div class="rbc-stat-card" style="--color: #a855f7">
-              <div class="rbc-stat-card__icon">
-                <v-icon size="22" color="#a855f7">mdi-cash</v-icon>
-              </div>
-              <div class="rbc-stat-card__label">กำไรสุทธิ</div>
-              <div class="rbc-stat-card__value" :class="profitToneClass">{{ formatCurrency(totalProfitAmount) }}</div>
-              <div class="rbc-stat-card__delta">หลังหักต้นทุน</div>
-            </div>
-          </v-col>
-        </v-row>
-
-        <!-- Financial summary cards -->
-        <v-row class="mt-2">
-          <v-col v-for="card in financialCards" :key="card.key" cols="12" sm="4">
-            <div class="rbc-card">
-              <div class="rbc-card__header">
-                <div class="rbc-card__title">
-                  <v-icon size="16" :color="card.color">{{ card.icon }}</v-icon>
-                  {{ card.label }}
-                </div>
-                <span class="tw:text-xs tw:text-slate-500">{{ periodLabel }}</span>
-              </div>
-              <div class="rbc-card__body">
-                <div :style="{ color: card.color }" class="tw:text-[22px] tw:font-bold">{{ card.value }}</div>
-              </div>
-            </div>
-          </v-col>
-        </v-row>
-
-        <!-- Chart card -->
-        <div class="rbc-card mt-4">
-          <div class="rbc-card__header">
-            <div class="rbc-card__title">
-              <v-icon size="16" color="primary">mdi-chart-bar</v-icon>
-              ยอดขายตามแบรนด์
-            </div>
-            <NuxtLink to="/report" style="font-size: 12px; color: var(--rbc-accent-text); text-decoration: none; font-weight: 500;">
-              ดูรายงานทั้งหมด &rarr;
-            </NuxtLink>
-          </div>
-          <div class="rbc-card__body tw:p-0">
-            <div v-if="hasChartRows" style="height: 300px; width: 100%">
-              <VChart class="chart" :option="chartOption" autoresize />
-            </div>
-            <div v-else class="tw:flex tw:min-h-[300px] tw:items-center tw:justify-center tw:px-6 tw:text-sm tw:text-slate-500">
-              ยังไม่มียอดขายสำหรับช่วงเวลานี้
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div v-else class="d-flex align-center justify-center" style="min-height: 300px;">
-        <v-progress-circular indeterminate color="primary" size="48" />
+    <div class="sechead">
+      <h2>ยอดขาย</h2><span class="sechead__cap rbc-num">{{ caption }}</span>
+      <div class="rbc-seg sechead__right" role="group" aria-label="ช่วงเวลา">
+        <button v-for="item in PERIODS" :key="item.value" type="button" :aria-pressed="period === item.value" :disabled="loading" @click="setPeriod(item.value)">{{ item.label }}</button>
       </div>
     </div>
+
+    <div v-if="error && !loading" class="rbc-card">
+      <LoadError title="โหลดยอดขายไม่สำเร็จ" :message="appToast.resolveErrorMessage(error)" @retry="load" />
+    </div>
+    <template v-else>
+      <div v-if="!loading && !hasSales" class="rbc-card">
+        <UiEmpty title="ยังไม่มีการขายในช่วงนี้" text="เมื่อบันทึกการขาย ยอดขาย ต้นทุน และกำไรจะแสดงที่นี่">
+          <UiButton :to="{ path: '/products', query: { status: 'ACTIVE' } }">ไปหน้าสินค้าพร้อมขาย</UiButton>
+        </UiEmpty>
+      </div>
+      <SalesFigures v-else :totals="totals" :previous="previousTotals" :loading="loading" />
+      <p v-if="!loading && hasSales && undatedCount" class="rbc-hint undated">ช่วงก่อนมี {{ undatedCount }} รายการที่ไม่มีวันที่ขาย จึงไม่ได้นำมาเทียบ</p>
+
+      <div class="two">
+        <section class="rbc-card">
+          <div class="rbc-card__head trend-head">
+            <h3 class="rbc-card__title">ยอดขายและกำไร 12 เดือนล่าสุด</h3>
+            <div class="legend"><span><i style="background: var(--rbc-chart-1)" />ยอดขาย</span><span><i style="background: var(--rbc-chart-2)" />กำไร</span></div>
+          </div>
+          <div class="rbc-card__body trend-body">
+            <div v-if="loading" class="rbc-sk" style="height: 290px" />
+            <SalesTrendChart v-else-if="hasAnyMonth" :data="months" />
+            <p v-else class="none">ยังไม่มียอดขายใน 12 เดือนล่าสุด</p>
+          </div>
+        </section>
+        <section class="rbc-card">
+          <div class="rbc-card__head"><h3 class="rbc-card__title">ยอดขายตามแบรนด์</h3><span class="rbc-hint sechead__right">{{ periodLabel }}</span></div>
+          <div class="rbc-card__body">
+            <div v-if="loading" class="rbc-stack"><div v-for="size in [90, 76, 60, 44, 30]" :key="size" class="rbc-sk" :style="{ width: `${size}%`, height: '18px' }" /></div>
+            <template v-else>
+              <BrandBars :data="brands" :limit="5" />
+              <div class="brand-more"><NuxtLink class="rbc-link" to="/report">ดูรายงานทั้งหมด</NuxtLink></div>
+            </template>
+          </div>
+        </section>
+      </div>
+
+      <template v-if="!loading && recentOrders.length">
+        <div class="sechead"><h2>ขายล่าสุด</h2><span class="sechead__cap">{{ recentOrders.length }} รายการ</span><NuxtLink class="rbc-link sechead__right" to="/report">ดูรายการขายทั้งหมด</NuxtLink></div>
+        <div class="rbc-card">
+          <ul class="rows">
+            <li v-for="order in recentOrders" :key="order.id">
+              <NuxtLink to="/report">
+                <UiPhoto :src="order.product_snapshot?.cover_image" />
+                <span class="rows__text">
+                  <span class="rows__name" :title="order.product_snapshot?.name">{{ order.product_snapshot?.name || "ไม่มีชื่อสินค้า" }}</span>
+                  <span class="rows__meta">{{ formatDateShort(order.sold_at, "ไม่มีวันที่ขาย") }} · {{ order.sold_channel || "ไม่ระบุช่องทาง" }}</span>
+                </span>
+                <b class="recent-price rbc-num">{{ formatMoney(order.sold_price) }} บาท</b>
+              </NuxtLink>
+            </li>
+          </ul>
+        </div>
+      </template>
+    </template>
   </div>
 </template>
+
+<style scoped>
+.sechead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 28px 0 12px; }
+.sechead:first-of-type { margin-top: 0; }
+.sechead h2 { font-size: 18px; font-weight: 600; line-height: 1.4; }
+.sechead__cap { font-size: 13px; color: var(--rbc-ink-3); }
+.sechead__right { margin-left: auto; }
+.todo-loading { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 14px; }
+.todo-loading > div { display: grid; gap: 12px; padding: 18px; min-height: 160px; align-content: start; }
+.stock { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 12px; padding: 10px 18px; border: 1px solid var(--rbc-line); border-radius: var(--rbc-r-md); font-size: 13.5px; color: var(--rbc-ink-2); }
+.stock b { font-weight: 600; color: var(--rbc-ink); }
+.undated { margin-top: 8px; }
+.two { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; margin-top: 14px; align-items: start; }
+.legend { display: flex; gap: 16px; margin-left: auto; font-size: 13px; color: var(--rbc-ink-2); }
+.legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; }
+.trend-body { padding-top: 14px; }
+.brand-more { margin-top: 14px; }
+.none { padding: 48px 0; text-align: center; color: var(--rbc-ink-3); }
+.recent-price { font-weight: 600; white-space: nowrap; }
+@media (max-width: 1100px) { .two { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 720px) {
+  .sechead > .rbc-seg { display: flex; width: 100%; margin: 4px 0 0; }
+  .sechead > .rbc-seg button { flex: 1; justify-content: center; padding: 0 4px; }
+  .todo-loading { grid-template-columns: 1fr; }
+  .stock { padding: 10px 14px; }
+  .trend-head { flex-wrap: wrap; }
+  .legend { flex: 0 0 100%; margin: 0; }
+}
+</style>
