@@ -1,157 +1,97 @@
 <script setup lang="ts">
+import ThemeToggle from "~/components/ThemeToggle.vue";
 import { useAuthFirebase } from "~/composables/useAuthFirebase";
 
 definePageMeta({ layout: "login" });
+useHead({ title: "เข้าสู่ระบบ · RB Camera" });
+
 const { loading, error, signInWithGoogle, checkRedirectResult } = useAuthFirebase();
+const { databaseId, isProduction, databaseLabel } = useDatabaseTag();
 const route = useRoute();
-const deniedMessage = computed(() =>
-  route.query.denied === "1" ? "บัญชีนี้ไม่มีสิทธิ์เข้าใช้งานระบบหลังบ้าน" : ""
-);
 
-const handleGoogleSignIn = () => {
-  if (loading.value) return;
-  signInWithGoogle();
-};
+const DENIED_MESSAGE = "บัญชีนี้ไม่มีสิทธิ์เข้าใช้งานระบบหลังบ้าน";
 
-onMounted(() => {
-  checkRedirectResult();
+const notice = computed<{ tone: "neutral" | "warn" | "danger"; title?: string; text: string } | null>(() => {
+  if (error.value === DENIED_MESSAGE || (!error.value && route.query.denied === "1")) {
+    return { tone: "danger", title: DENIED_MESSAGE, text: "ลองเข้าด้วยบัญชี Google ของเจ้าของร้าน" };
+  }
+  if (error.value === OWNER_CHECK_FAILED_MESSAGE) return { tone: "warn", text: error.value };
+  if (error.value) {
+    return { tone: "danger", title: "เข้าสู่ระบบด้วย Google ไม่สำเร็จ", text: "ตรวจสอบอินเทอร์เน็ต หรืออนุญาตหน้าต่างป๊อปอัป แล้วลองอีกครั้ง" };
+  }
+  if (route.query.signedout === "draft") return { tone: "neutral", text: "ออกจากระบบแล้ว ร่างสินค้าที่กรอกค้างไว้ในเครื่องนี้ถูกลบแล้ว" };
+  if (route.query.signedout) return { tone: "neutral", text: "ออกจากระบบแล้ว" };
+  return null;
 });
+
+// ข้อความดิบจาก Firebase ไม่ช่วยเจ้าของร้าน แต่ยังต้องหาสาเหตุย้อนหลังได้
+watch(error, (message) => { if (message) console.error("เข้าสู่ระบบไม่สำเร็จ:", message); });
+
+onMounted(() => { checkRedirectResult(); });
 </script>
 
 <template>
-  <div class="login-bg">
-    <div class="login-card">
-      <!-- Brand -->
-      <div class="login-card__brand">
-        <div class="login-card__brand-icon">
-          <img src="/img/logo.png" alt="RB Camera" />
-        </div>
-        <span class="login-card__brand-name">RBC Camera</span>
-      </div>
-
-      <!-- Title -->
-      <div class="login-card__title">ยินดีต้อนรับ</div>
-      <div class="login-card__subtitle">เข้าสู่ระบบเพื่อจัดการ Backoffice</div>
-
-      <!-- Error -->
-      <div v-if="error || deniedMessage" class="login-card__error">{{ error || deniedMessage }}</div>
-
-      <!-- Google button -->
-      <button
-        class="login-card__google-btn"
-        :disabled="loading"
-        @click="handleGoogleSignIn"
-      >
-        <template v-if="!loading">
-          <img src="/img/ext-google.png" alt="Google" width="20" height="20" />
-          <span>เข้าสู่ระบบด้วย Google</span>
-        </template>
-        <template v-else>
-          <v-progress-circular indeterminate size="18" width="2" color="#f97316" />
-          <span>กำลังเข้าสู่ระบบ...</span>
-        </template>
-      </button>
+  <main class="login">
+    <div class="login__art" aria-hidden="true">
+      <div class="login__frame"><img src="/img/logo.png" alt=""><span class="login__focus" /></div>
+      <div class="login__caption"><span>RB CAMERA</span><span>ราชบุรี</span></div>
     </div>
-  </div>
+    <div class="login__form">
+      <div class="login__theme"><ThemeToggle /></div>
+      <div class="login__box">
+        <div>
+          <h1>เข้าสู่ระบบหลังบ้าน</h1>
+          <p>สำหรับเจ้าของร้าน RB Camera ใช้จัดการสินค้า การขาย และหน้าเว็บ</p>
+        </div>
+        <UiNotice v-if="notice" :tone="notice.tone" :icon="notice.tone === 'neutral' ? 'mdi-check' : ''">
+          <template v-if="notice.title"><b>{{ notice.title }}</b><br></template>{{ notice.text }}
+        </UiNotice>
+        <button type="button" class="rbc-btn login__google" :disabled="loading" @click="signInWithGoogle()">
+          <template v-if="loading"><span class="rbc-spin" aria-hidden="true" />กำลังเข้าสู่ระบบ...</template>
+          <template v-else><img src="/img/ext-google.png" alt="" width="20" height="20">เข้าสู่ระบบด้วย Google</template>
+        </button>
+        <div class="login__foot">
+          เข้าได้เฉพาะบัญชีที่ร้านอนุญาตไว้<template v-if="databaseId"> · ฐานข้อมูล: <b :class="isProduction ? 'rbc-text-ok' : 'rbc-text-warn'">{{ databaseLabel }}</b></template>
+        </div>
+      </div>
+    </div>
+  </main>
 </template>
 
 <style scoped>
-.login-bg {
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
+.login { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); background: var(--rbc-bg); }
+.login__art { position: relative; display: grid; place-items: center; padding: 48px; overflow: hidden; color: var(--rbc-side-ink); background: var(--rbc-side-bg); }
+.login__frame { position: relative; display: grid; place-items: center; width: min(440px, 80%); aspect-ratio: 3 / 2; }
+.login__frame::after {
+  content: ""; position: absolute; inset: 0; opacity: .8; --c: var(--rbc-side-ink); --l: 34px; --t: 2px;
+  background:
+    linear-gradient(var(--c), var(--c)) left top / var(--l) var(--t), linear-gradient(var(--c), var(--c)) left top / var(--t) var(--l),
+    linear-gradient(var(--c), var(--c)) right top / var(--l) var(--t), linear-gradient(var(--c), var(--c)) right top / var(--t) var(--l),
+    linear-gradient(var(--c), var(--c)) left bottom / var(--l) var(--t), linear-gradient(var(--c), var(--c)) left bottom / var(--t) var(--l),
+    linear-gradient(var(--c), var(--c)) right bottom / var(--l) var(--t), linear-gradient(var(--c), var(--c)) right bottom / var(--t) var(--l);
+  background-repeat: no-repeat;
 }
+.login__frame img { width: 112px; height: 112px; object-fit: contain; padding: 14px; background: #fff; border-radius: var(--rbc-r-lg); }
+.login__focus { position: absolute; top: 24%; right: 24%; width: 22px; height: 22px; border: 2px solid var(--rbc-side-accent); border-radius: 3px; }
+.login__caption { position: absolute; inset: auto 48px 40px; display: flex; justify-content: space-between; font-size: 13px; color: var(--rbc-side-ink-2); }
+.login__form { position: relative; display: grid; place-items: center; padding: 32px 24px; }
+.login__box { display: grid; gap: 18px; width: 100%; max-width: 380px; }
+.login__box h1 { font-size: 26px; font-weight: 600; line-height: 1.35; }
+.login__box p { color: var(--rbc-ink-2); text-wrap: balance; }
+.login__google { height: 52px; font-size: 16px; gap: 12px; }
+.login__theme { position: absolute; top: 16px; right: 16px; }
+.login__foot { padding-top: 14px; font-size: 12.5px; line-height: 1.6; color: var(--rbc-ink-3); border-top: 1px solid var(--rbc-line); }
 
-.login-card {
-  width: 100%;
-  max-width: 420px;
-  background: var(--rbc-surface);
-  border-radius: 24px;
-  padding: 40px 40px 36px;
-  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.18);
-}
-
-.login-card__brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 28px;
-}
-
-.login-card__brand-icon {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
-  background: var(--rbc-logo-tile);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 4px 12px rgba(249, 115, 22, 0.20);
-  overflow: hidden;
-}
-
-.login-card__brand-icon img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  padding: 5px;
-}
-
-.login-card__brand-name {
-  font-size: 18px;
-  font-weight: 800;
-  color: var(--rbc-text-strong);
-}
-
-.login-card__title {
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--rbc-text-strong);
-  margin-bottom: 4px;
-}
-
-.login-card__subtitle {
-  font-size: 14px;
-  color: var(--rbc-text-muted);
-  margin-bottom: 28px;
-}
-
-.login-card__error {
-  background: var(--rbc-field-error-bg);
-  border-left: 4px solid var(--rbc-field-error-border);
-  border-radius: 8px;
-  padding: 10px 14px;
-  font-size: 13px;
-  color: var(--rbc-danger-strong);
-  margin-bottom: 16px;
-}
-
-.login-card__google-btn {
-  width: 100%;
-  height: 48px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  background: var(--rbc-surface);
-  border: 1.5px solid var(--rbc-border);
-  border-radius: 12px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--rbc-text-body);
-  cursor: pointer;
-  transition: all 0.15s;
-}
-
-.login-card__google-btn:hover:not(:disabled) {
-  border-color: #f97316;
-  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.10);
-}
-
-.login-card__google-btn:disabled {
-  opacity: 0.7;
-  cursor: not-allowed;
+@media (max-width: 860px) {
+  .login { grid-template-columns: minmax(0, 1fr); grid-template-rows: 220px 1fr; }
+  .login__art { padding: 24px; }
+  .login__frame { width: 220px; }
+  .login__frame img { width: 72px; height: 72px; padding: 9px; }
+  .login__caption { display: none; }
+  .login__form { place-items: start center; }
+  .login__theme { top: -206px; }
+  .login__theme :deep(.rbc-btn) { color: var(--rbc-side-ink); }
+  .login__theme :deep(.rbc-btn:focus-visible) { outline-color: var(--rbc-side-ink); }
+  .login__theme :deep(.rbc-btn:hover) { background: var(--rbc-side-active); }
 }
 </style>

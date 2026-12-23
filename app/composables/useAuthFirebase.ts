@@ -1,3 +1,4 @@
+import { DRAFT_PREFIX, removeAllDrafts } from "~/utils/productDraft";
 import {
   GoogleAuthProvider,
   getRedirectResult,
@@ -88,11 +89,23 @@ export function useAuthFirebase() {
     }
   };
 
+  /** เครื่องอาจใช้ร่วมกันหลายคน ออกจากระบบแล้วต้องไม่เหลือข้อมูลร้านไว้ */
+  const clearDrafts = () => {
+    try {
+      const hadDraft = Object.keys(localStorage).some((key) => key.startsWith(DRAFT_PREFIX));
+      removeAllDrafts(localStorage);
+      return hadDraft;
+    } catch {
+      return false;
+    }
+  };
+
   const logout = async () => {
     try {
       await signOut($auth);
       clearOwnerAccess();
-      await navigateTo("/login");
+      const hadDraft = clearDrafts();
+      await navigateTo({ path: "/login", query: { signedout: hadDraft ? "draft" : "1" } });
     } catch (err: any) {
       console.error("ออกจากระบบไม่สำเร็จ:", err);
     }
