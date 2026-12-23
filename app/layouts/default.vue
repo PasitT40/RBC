@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ThemeToggle from "~/components/ThemeToggle.vue";
+
 const { logout } = useAuthFirebase();
 const runtimeConfig = useRuntimeConfig();
 const firestoreDatabaseId = computed(() => String(runtimeConfig.public.firestoreDatabaseId || ""));
@@ -9,7 +11,13 @@ const userEmail = computed(() => {
     return user?.value?.email || ''
   } catch { return '' }
 })
-const userInitial = computed(() => userEmail.value.charAt(0).toUpperCase() || '?')
+const userInitial = computed(() => userEmail.value.charAt(0).toUpperCase())
+
+// HTML ที่ generate ไว้ไม่รู้ว่าใครล็อกอิน จึงจองที่ไว้ก่อนแล้วค่อยเติมข้อมูลหลัง mount
+// (ไม่ให้ hydration ไม่ตรงกัน และหน้าจอไม่กระโดด)
+const isMounted = ref(false)
+onMounted(() => { isMounted.value = true })
+const showUser = computed(() => isMounted.value && Boolean(userEmail.value))
 
 const route = useRoute();
 
@@ -76,16 +84,16 @@ const pageTitle = computed(() => {
       <!-- Footer -->
       <div class="rbc-sidebar__footer">
         <!-- User info -->
-        <div v-if="userEmail" class="rbc-sidebar__user">
-          <div class="rbc-sidebar__user-avatar">{{ userInitial }}</div>
-          <div class="rbc-sidebar__user-email">{{ userEmail }}</div>
+        <div class="rbc-sidebar__user" :class="{ 'rbc-user-placeholder': !showUser }">
+          <div class="rbc-sidebar__user-avatar">{{ showUser ? userInitial : "" }}</div>
+          <div class="rbc-sidebar__user-email">{{ showUser ? userEmail : "" }}</div>
         </div>
         <v-btn
           block
           variant="text"
           rounded="lg"
           class="text-none mt-1"
-          style="color: var(--rbc-red-600);"
+          style="color: var(--rbc-danger-strong);"
           @click="logout()"
         >
           <v-icon start size="16">mdi-logout</v-icon>
@@ -107,7 +115,8 @@ const pageTitle = computed(() => {
         </div>
         <div class="rbc-topbar__right">
           <div id="rbc-topbar-actions" class="rbc-topbar__actions" />
-          <div v-if="userInitial !== '?'" class="rbc-topbar__avatar">{{ userInitial }}</div>
+          <ThemeToggle />
+          <div class="rbc-topbar__avatar" :class="{ 'rbc-user-placeholder': !showUser }" aria-hidden="true">{{ showUser ? userInitial : "" }}</div>
         </div>
       </header>
 
@@ -120,6 +129,10 @@ const pageTitle = computed(() => {
 </template>
 
 <style scoped>
+.rbc-user-placeholder {
+  visibility: hidden;
+}
+
 /* Sidebar user info */
 .rbc-sidebar__user {
   display: flex;
@@ -128,7 +141,7 @@ const pageTitle = computed(() => {
   padding: 8px 10px;
   margin-bottom: 4px;
   border-radius: 10px;
-  background: var(--rbc-slate-50);
+  background: var(--rbc-surface-subtle);
 }
 
 .rbc-sidebar__user-avatar {
@@ -147,7 +160,7 @@ const pageTitle = computed(() => {
 
 .rbc-sidebar__user-email {
   font-size: 11px;
-  color: var(--rbc-slate-500);
+  color: var(--rbc-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

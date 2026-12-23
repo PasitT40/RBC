@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useId } from "vue"
 import { useField } from "vee-validate"
 
 defineOptions({ inheritAttrs: false })
@@ -14,14 +15,16 @@ const props = defineProps({
   },
 })
 
+const fieldId = useId()
 const { value, errorMessage, handleChange } =
   useField(() => props.name)
 </script>
 
 <template>
 <div class="rbc-form-field">
-  <label v-if="label" class="rbc-form-field__label">{{ label }}</label>
+  <label v-if="label" :for="fieldId" class="rbc-form-field__label">{{ label }}</label>
   <v-textarea
+    :id="fieldId"
     v-bind="$attrs"
     :model-value="value"
     @update:model-value="handleChange"

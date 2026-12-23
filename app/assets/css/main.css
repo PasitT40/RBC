@@ -1,26 +1,10 @@
 @import "tailwindcss" prefix(tw);
 
 /* ===== RBC Design Tokens ===== */
+/* สีดิบของแบรนด์ (ไม่เปลี่ยนตามธีม) ใช้กับพื้นที่ต้องเป็นสีส้มเสมอ เช่นปุ่มหลัก */
 :root {
-  --rbc-orange-50: #fff7ed;
-  --rbc-orange-100: #ffedd5;
-  --rbc-orange-200: #fed7aa;
-  --rbc-orange-300: #fdba74;
-  --rbc-orange-400: #fb923c;
   --rbc-orange-500: #f97316;
   --rbc-orange-600: #ea580c;
-  --rbc-orange-700: #c2410c;
-  --rbc-orange-800: #9a3412;
-
-  --rbc-red-600: #dc2626;
-
-  --rbc-slate-50: #f8fafc;
-  --rbc-slate-100: #f1f5f9;
-  --rbc-slate-200: #e2e8f0;
-  --rbc-slate-400: #94a3b8;
-  --rbc-slate-500: #64748b;
-  --rbc-slate-700: #334155;
-  --rbc-slate-900: #0f172a;
 
   /* Typography scale */
   --rbc-text-xs: 11px;
@@ -31,16 +15,211 @@
   --rbc-text-xl: 20px;
   --rbc-text-2xl: 28px;
 
-  /* Updated shadows — warmer */
-  --rbc-shadow-card: 0 4px 24px rgba(249, 115, 22, 0.12);
-  --rbc-shadow-modal: 0 24px 64px rgba(15, 23, 42, 0.20);
-  --rbc-shadow-soft: 0 2px 12px rgba(15, 23, 42, 0.06);
-
-  /* Updated radii */
+  /* Radii */
   --rbc-radius-card: 16px;
   --rbc-radius-btn: 10px;
   --rbc-radius-badge: 99px;
   --rbc-radius-input: 10px;
+}
+
+/* ===== Semantic tokens: light ===== */
+:root {
+  --rbc-bg: #f8fafc;
+  --rbc-surface: #ffffff;
+  --rbc-surface-raised: #fafafa;
+  --rbc-surface-subtle: #f8fafc;
+  --rbc-surface-muted: #f1f5f9;
+  --rbc-surface-glass: rgba(255, 255, 255, 0.95);
+  --rbc-logo-tile: #ffffff;
+  --rbc-image-stage: #0f172a;
+  --rbc-border: #e2e8f0;
+  --rbc-border-subtle: #f1f5f9;
+
+  --rbc-text-strong: #0f172a;
+  --rbc-text-body: #334155;
+  --rbc-text-secondary: #475569;
+  --rbc-text-muted: #64748b;
+
+  --rbc-accent-bg: #fff7ed;
+  --rbc-accent-bg-strong: #ffedd5;
+  --rbc-accent-border: #fed7aa;
+  --rbc-accent-border-strong: #fdba74;
+  --rbc-accent-text: #ea580c;
+  --rbc-accent-text-strong: #c2410c;
+
+  --rbc-success-bg: #dcfce7;
+  --rbc-success-border: #bbf7d0;
+  --rbc-success-text: #166534;
+  --rbc-info-bg: #dbeafe;
+  --rbc-info-border: #bfdbfe;
+  --rbc-info-text: #1e40af;
+  --rbc-warning-bg: #fffbeb;
+  --rbc-warning-border: #fde68a;
+  --rbc-warning-text: #92400e;
+  --rbc-danger-bg: #fee2e2;
+  --rbc-danger-bg-soft: #fef2f2;
+  --rbc-danger-border: #fecaca;
+  --rbc-danger-text: #991b1b;
+  --rbc-danger-strong: #dc2626;
+
+  --rbc-field-bg: #f8fafc;
+  --rbc-field-error-bg: #fff5f5;
+  --rbc-field-error-border: #f87171;
+
+  --rbc-tone-neutral: #64748b;
+  --rbc-tone-profit: #16a34a;
+  --rbc-tint-amount: 12%;
+  --rbc-overlay-scrim: rgba(255, 255, 255, 0.32);
+  --rbc-login-bg: linear-gradient(135deg, #fff7ed 0%, #fed7aa 50%, #f97316 100%);
+
+  --rbc-shadow-card: 0 4px 24px rgba(249, 115, 22, 0.12);
+  --rbc-shadow-modal: 0 24px 64px rgba(15, 23, 42, 0.2);
+  --rbc-shadow-soft: 0 2px 12px rgba(15, 23, 42, 0.06);
+}
+
+/* ===== Semantic tokens: dark ===== */
+/* อยู่ที่ <html> เพราะ toast และ dialog แสดงนอก layout */
+html[data-theme="dark"] {
+  --rbc-bg: #0f1521;
+  --rbc-surface: #182130;
+  --rbc-surface-raised: #1b2536;
+  --rbc-surface-subtle: #1f2a3b;
+  --rbc-surface-muted: #283548;
+  --rbc-surface-glass: rgba(24, 33, 48, 0.95);
+  --rbc-image-stage: #080c14;
+  --rbc-border: #3a4a61;
+  --rbc-border-subtle: #2a3649;
+
+  --rbc-text-strong: #f1f5f9;
+  --rbc-text-body: #d5dde8;
+  --rbc-text-secondary: #c3cedc;
+  --rbc-text-muted: #a3b1c6;
+
+  --rbc-accent-bg: #2e2118;
+  --rbc-accent-bg-strong: #43291a;
+  --rbc-accent-border: #7a431d;
+  --rbc-accent-border-strong: #b3591c;
+  --rbc-accent-text: #fb923c;
+  --rbc-accent-text-strong: #fdba74;
+
+  --rbc-success-bg: #12351f;
+  --rbc-success-border: #1f5a37;
+  --rbc-success-text: #86efac;
+  --rbc-info-bg: #182f55;
+  --rbc-info-border: #2a4f86;
+  --rbc-info-text: #a5c8fd;
+  --rbc-warning-bg: #35280c;
+  --rbc-warning-border: #6b4e10;
+  --rbc-warning-text: #fcd34d;
+  --rbc-danger-bg: #431d22;
+  --rbc-danger-bg-soft: #361a20;
+  --rbc-danger-border: #7f2b31;
+  --rbc-danger-text: #fca5a5;
+  --rbc-danger-strong: #f87171;
+
+  --rbc-field-bg: #1f2a3b;
+  --rbc-field-error-bg: #361a20;
+  --rbc-field-error-border: #f87171;
+
+  --rbc-tone-neutral: #a3b1c6;
+  --rbc-tone-profit: #4ade80;
+  --rbc-tint-amount: 20%;
+  --rbc-overlay-scrim: rgba(8, 12, 20, 0.6);
+  --rbc-login-bg: linear-gradient(135deg, #0f1521 0%, #241a17 55%, #5a2c10 100%);
+
+  --rbc-shadow-card: 0 4px 24px rgba(0, 0, 0, 0.35);
+  --rbc-shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.6);
+  --rbc-shadow-soft: 0 2px 12px rgba(0, 0, 0, 0.3);
+
+  /* class สีของ Tailwind ในหน้าต่าง ๆ อ่านจากตัวแปรเหล่านี้ */
+  --tw-color-slate-50: var(--rbc-surface-subtle);
+  --tw-color-slate-100: var(--rbc-surface-muted);
+  --tw-color-slate-200: #34435a;
+  --tw-color-slate-300: #64748b;
+  --tw-color-slate-400: var(--rbc-text-muted);
+  --tw-color-slate-500: var(--rbc-text-muted);
+  --tw-color-slate-600: var(--rbc-text-secondary);
+  --tw-color-slate-700: var(--rbc-text-body);
+  --tw-color-slate-800: #e6ecf4;
+  --tw-color-slate-900: var(--rbc-text-strong);
+  --tw-color-orange-50: var(--rbc-accent-bg);
+  --tw-color-orange-200: var(--rbc-accent-border);
+  --tw-color-orange-500: var(--rbc-accent-text);
+  --tw-color-red-50: var(--rbc-danger-bg-soft);
+  --tw-color-red-400: #f87171;
+  --tw-color-red-500: var(--rbc-danger-strong);
+  --tw-color-red-700: var(--rbc-danger-text);
+  --tw-color-emerald-600: #4ade80;
+
+  background: var(--rbc-bg);
+  color-scheme: dark;
+}
+
+/* พื้นหลังหลักต้องมืดตั้งแต่ก่อน Vuetify สลับธีม ไม่อย่างนั้นจอจะวาบขาวระหว่าง hydrate */
+html[data-theme="dark"] .v-application {
+  background: var(--rbc-bg);
+  color: var(--rbc-text-strong);
+}
+
+.rbc-sidebar .v-list {
+  background: transparent;
+  color: var(--rbc-text-strong);
+}
+
+/* ===== Icon button / load error ===== */
+.rbc-icon-btn {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--rbc-border);
+  border-radius: var(--rbc-radius-btn);
+  background: var(--rbc-surface);
+  color: var(--rbc-text-secondary);
+  cursor: pointer;
+}
+
+.rbc-icon-btn:hover:not(:disabled) {
+  border-color: var(--rbc-accent-border-strong);
+  color: var(--rbc-accent-text);
+}
+
+.rbc-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.rbc-icon-btn:focus-visible,
+.rbc-filter-chip:focus-visible,
+.rbc-modal__close:focus-visible {
+  outline: 2px solid var(--rbc-orange-500);
+  outline-offset: 2px;
+}
+
+.rbc-load-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 240px;
+  padding: 24px;
+  text-align: center;
+}
+
+.rbc-load-error__title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--rbc-text-strong);
+}
+
+.rbc-load-error__message {
+  max-width: 480px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--rbc-text-muted);
 }
 
 /* Page content container — prevents full 1680px stretch at 1920px */
@@ -55,15 +234,15 @@
   min-height: 100vh;
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
-  background: var(--rbc-slate-50);
+  background: var(--rbc-bg);
 }
 
 /* ===== Sidebar ===== */
 .rbc-sidebar {
   display: flex;
   flex-direction: column;
-  background: #ffffff;
-  border-right: 1px solid var(--rbc-slate-200);
+  background: var(--rbc-surface);
+  border-right: 1px solid var(--rbc-border);
   max-height: 100vh;
   position: sticky;
   top: 0;
@@ -75,14 +254,14 @@
   align-items: center;
   gap: 10px;
   padding: 18px 16px 14px;
-  border-bottom: 1px solid var(--rbc-slate-100);
+  border-bottom: 1px solid var(--rbc-border-subtle);
 }
 
 .rbc-sidebar__logo-icon {
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  background: #ffffff;
+  background: var(--rbc-logo-tile);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -101,13 +280,13 @@
 .rbc-sidebar__logo-name {
   font-size: 13px;
   font-weight: 700;
-  color: var(--rbc-slate-900);
+  color: var(--rbc-text-strong);
   line-height: 1.2;
 }
 
 .rbc-sidebar__logo-sub {
   font-size: 10px;
-  color: var(--rbc-slate-400);
+  color: var(--rbc-text-muted);
   margin-top: 1px;
 }
 
@@ -119,7 +298,7 @@
 .rbc-sidebar__nav-label {
   font-size: 9px;
   font-weight: 700;
-  color: var(--rbc-slate-400);
+  color: var(--rbc-text-muted);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   padding: 6px 10px 4px;
@@ -131,14 +310,14 @@
 
 .rbc-sidebar__footer {
   padding: 10px 8px 12px;
-  border-top: 1px solid var(--rbc-slate-100);
+  border-top: 1px solid var(--rbc-border-subtle);
 }
 
 .rbc-sidebar__meta {
   margin-top: 8px;
   font-size: 9px;
   line-height: 1.6;
-  color: var(--rbc-slate-400);
+  color: var(--rbc-text-muted);
   padding: 0 10px;
 }
 
@@ -150,8 +329,8 @@
 }
 
 .rbc-topbar {
-  background: #ffffff;
-  border-bottom: 1px solid var(--rbc-slate-200);
+  background: var(--rbc-surface);
+  border-bottom: 1px solid var(--rbc-border);
   padding: 14px 24px;
   display: flex;
   align-items: center;
@@ -164,13 +343,13 @@
 .rbc-topbar__title {
   font-size: 16px;
   font-weight: 700;
-  color: var(--rbc-slate-900);
+  color: var(--rbc-text-strong);
   line-height: 1.2;
 }
 
 .rbc-topbar__sub {
   font-size: 11px;
-  color: var(--rbc-slate-400);
+  color: var(--rbc-text-muted);
   margin-top: 2px;
 }
 
@@ -202,9 +381,9 @@
 }
 
 .rbc-btn-ghost {
-  background: #ffffff !important;
-  color: var(--rbc-slate-700) !important;
-  border: 1px solid var(--rbc-slate-200) !important;
+  background: var(--rbc-surface) !important;
+  color: var(--rbc-text-body) !important;
+  border: 1px solid var(--rbc-border) !important;
   border-radius: var(--rbc-radius-btn) !important;
   text-transform: none !important;
   font-weight: 500 !important;
@@ -213,7 +392,7 @@
 
 /* ===== Cards ===== */
 .rbc-card {
-  background: #ffffff;
+  background: var(--rbc-surface);
   border-radius: var(--rbc-radius-card);
   box-shadow: var(--rbc-shadow-card);
   overflow: hidden;
@@ -221,7 +400,7 @@
 
 .rbc-card__header {
   padding: 14px 20px;
-  border-bottom: 1px solid var(--rbc-slate-100);
+  border-bottom: 1px solid var(--rbc-border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -231,7 +410,7 @@
 .rbc-card__title {
   font-size: 14px;
   font-weight: 700;
-  color: var(--rbc-slate-900);
+  color: var(--rbc-text-strong);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -243,7 +422,7 @@
 
 /* ===== Stat cards ===== */
 .rbc-stat-card {
-  background: #ffffff;
+  background: var(--rbc-surface);
   border-radius: var(--rbc-radius-card);
   box-shadow: var(--rbc-shadow-card);
   padding: 20px 22px 16px;
@@ -259,7 +438,7 @@
   left: 0;
   right: 0;
   height: 4px;
-  background: linear-gradient(90deg, var(--color, #f97316) 0%, color-mix(in srgb, var(--color, #f97316) 60%, white) 100%);
+  background: linear-gradient(90deg, var(--color, #f97316) 0%, color-mix(in srgb, var(--color, #f97316) 60%, var(--rbc-surface)) 100%);
   border-radius: 0 0 var(--rbc-radius-card) var(--rbc-radius-card);
 }
 
@@ -273,13 +452,13 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: color-mix(in srgb, var(--color, #f97316) 12%, white);
+  background: color-mix(in srgb, var(--color, #f97316) var(--rbc-tint-amount), var(--rbc-surface));
 }
 
 .rbc-stat-card__label {
   font-size: 11px;
   font-weight: 600;
-  color: var(--rbc-slate-400);
+  color: var(--rbc-text-muted);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   margin-bottom: 8px;
@@ -288,7 +467,7 @@
 .rbc-stat-card__value {
   font-size: var(--rbc-text-2xl);
   font-weight: 800;
-  color: var(--rbc-slate-900);
+  color: var(--rbc-text-strong);
   line-height: 1.1;
   margin-bottom: 6px;
 }
@@ -296,8 +475,8 @@
 .rbc-stat-card__delta {
   font-size: 11px;
   font-weight: 600;
-  color: #16a34a;
-  background: #dcfce7;
+  color: var(--rbc-success-text);
+  background: var(--rbc-success-bg);
   padding: 2px 8px;
   border-radius: 99px;
   display: inline-block;
@@ -327,9 +506,9 @@
 .rbc-table-section__count {
   font-size: 11px;
   font-weight: 600;
-  color: var(--rbc-orange-600);
-  background: var(--rbc-orange-50);
-  border: 1px solid var(--rbc-orange-200);
+  color: var(--rbc-accent-text);
+  background: var(--rbc-accent-bg);
+  border: 1px solid var(--rbc-accent-border);
   padding: 2px 8px;
   border-radius: 99px;
 }
@@ -337,24 +516,24 @@
 /* Search bar */
 .rbc-search {
   min-width: 220px;
-  max-width: 300px;
+  max-width: 340px;
 }
 
 .rbc-search .v-field {
   border-radius: 99px !important;
 }
 
-.rbc-search .v-field__outline {
+.rbc-search .v-field__outline,
+.rbc-search .v-field__overlay {
   border-radius: 99px !important;
 }
 
 /* ===== Data table wrapper ===== */
 .rbc-table-wrap {
-  background: #ffffff;
+  background: var(--rbc-surface);
   border-radius: var(--rbc-radius-card);
   box-shadow: var(--rbc-shadow-card);
-  overflow-x: auto;
-  overflow-y: hidden;
+  overflow: hidden;
 }
 
 .rbc-table-toolbar {
@@ -362,14 +541,14 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  border-bottom: 1px solid var(--rbc-slate-100);
+  border-bottom: 1px solid var(--rbc-border-subtle);
   flex-wrap: wrap;
 }
 
 /* Override Vuetify data-table header */
 .rbc-table-wrap .v-data-table__th {
-  background: var(--rbc-slate-50) !important;
-  color: var(--rbc-slate-500) !important;
+  background: var(--rbc-surface-subtle) !important;
+  color: var(--rbc-text-muted) !important;
   font-size: 12px !important;
   font-weight: 700 !important;
   letter-spacing: 0.05em !important;
@@ -377,26 +556,26 @@
   padding-top: 10px !important;
   padding-bottom: 10px !important;
   white-space: nowrap;
-  border-bottom: 2px solid var(--rbc-orange-100) !important;
+  border-bottom: 2px solid var(--rbc-accent-bg-strong) !important;
 }
 
 /* Table body cells */
 .rbc-table-wrap .v-data-table__td {
   font-size: 14px !important;
-  color: var(--rbc-slate-700) !important;
+  color: var(--rbc-text-body) !important;
   vertical-align: middle !important;
-  border-bottom: 1px solid var(--rbc-slate-100) !important;
+  border-bottom: 1px solid var(--rbc-border-subtle) !important;
   padding-top: 10px !important;
   padding-bottom: 10px !important;
 }
 
 .rbc-table-wrap .v-data-table__tr:hover .v-data-table__td {
-  background: var(--rbc-orange-50) !important;
+  background: var(--rbc-accent-bg) !important;
 }
 
 /* Pagination */
 .rbc-table-wrap .v-data-table-footer {
-  border-top: 1px solid var(--rbc-slate-100);
+  border-top: 1px solid var(--rbc-border-subtle);
   padding: 6px 8px;
   font-size: 12px;
 }
@@ -407,8 +586,8 @@
   height: 52px !important;
   min-width: 52px;
   border-radius: 8px;
-  background: var(--rbc-slate-50);
-  border: 1px solid var(--rbc-slate-200);
+  background: var(--rbc-surface-subtle);
+  border: 1px solid var(--rbc-border);
 }
 
 /* Force contain so logos aren't cropped */
@@ -422,8 +601,8 @@
   height: 52px;
   min-width: 52px;
   border-radius: 8px;
-  background: var(--rbc-slate-100);
-  border: 1px solid var(--rbc-slate-200);
+  background: var(--rbc-surface-muted);
+  border: 1px solid var(--rbc-border);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -434,8 +613,8 @@
   display: inline-flex;
   align-items: center;
   border-radius: 99px;
-  border: 1px solid var(--rbc-slate-200);
-  background: var(--rbc-slate-50);
+  border: 1px solid var(--rbc-border);
+  background: var(--rbc-surface-subtle);
   padding: 0 2px;
   gap: 0;
 }
@@ -450,11 +629,12 @@
   font-size: 10px;
   font-weight: 600;
 }
-.rbc-badge--green  { background: #dcfce7; color: #166534; }
-.rbc-badge--blue   { background: #dbeafe; color: #1e40af; }
-.rbc-badge--orange { background: var(--rbc-orange-100); color: var(--rbc-orange-700); }
-.rbc-badge--red    { background: #fee2e2; color: #991b1b; }
-.rbc-badge--gray   { background: var(--rbc-slate-100); color: var(--rbc-slate-500); }
+.rbc-badge--lg { font-size: 13px; padding: 5px 14px; }
+.rbc-badge--green  { background: var(--rbc-success-bg); color: var(--rbc-success-text); }
+.rbc-badge--blue   { background: var(--rbc-info-bg); color: var(--rbc-info-text); }
+.rbc-badge--orange { background: var(--rbc-accent-bg-strong); color: var(--rbc-accent-text-strong); }
+.rbc-badge--red    { background: var(--rbc-danger-bg); color: var(--rbc-danger-text); }
+.rbc-badge--gray   { background: var(--rbc-surface-muted); color: var(--rbc-text-secondary); }
 
 /* ===== Filter chips ===== */
 .rbc-filter-chip {
@@ -462,24 +642,24 @@
   border-radius: var(--rbc-radius-badge);
   font-size: 13px;
   font-weight: 500;
-  color: var(--rbc-slate-500);
-  background: #ffffff;
-  border: 1.5px solid var(--rbc-slate-200);
+  color: var(--rbc-text-muted);
+  background: var(--rbc-surface);
+  border: 1.5px solid var(--rbc-border);
   cursor: pointer;
   transition: all 0.15s;
   white-space: nowrap;
 }
 
 .rbc-filter-chip:hover {
-  border-color: var(--rbc-orange-300);
-  color: var(--rbc-orange-600);
-  background: var(--rbc-orange-50);
+  border-color: var(--rbc-accent-border-strong);
+  color: var(--rbc-accent-text);
+  background: var(--rbc-accent-bg);
 }
 
 .rbc-filter-chip--active {
-  background: var(--rbc-orange-50);
-  border-color: var(--rbc-orange-300);
-  color: var(--rbc-orange-700);
+  background: var(--rbc-accent-bg);
+  border-color: var(--rbc-accent-border-strong);
+  color: var(--rbc-accent-text-strong);
   font-weight: 700;
 }
 
@@ -487,12 +667,12 @@
 .rbc-field-label {
   font-size: 11px;
   font-weight: 600;
-  color: var(--rbc-slate-500);
+  color: var(--rbc-text-muted);
   margin-bottom: 4px;
 }
 
 .rbc-field-label .req {
-  color: var(--rbc-orange-600);
+  color: var(--rbc-accent-text);
   margin-left: 2px;
 }
 
@@ -508,9 +688,9 @@
 /* ===== Upload zone ===== */
 .rbc-upload-zone__constraint {
   font-size: 10px;
-  color: var(--rbc-slate-500);
-  background: #ffffff;
-  border: 1px solid var(--rbc-slate-200);
+  color: var(--rbc-text-muted);
+  background: var(--rbc-surface);
+  border: 1px solid var(--rbc-border);
   border-radius: 6px;
   padding: 2px 10px;
   display: inline-block;
@@ -529,28 +709,28 @@
 }
 
 .rbc-alert--warning {
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  color: #92400e;
+  background: var(--rbc-warning-bg);
+  border: 1px solid var(--rbc-warning-border);
+  color: var(--rbc-warning-text);
 }
 
 .rbc-alert--error {
-  background: #fee2e2;
-  border: 1px solid #fecaca;
-  color: #991b1b;
+  background: var(--rbc-danger-bg);
+  border: 1px solid var(--rbc-danger-border);
+  color: var(--rbc-danger-text);
 }
 
 .rbc-alert--info {
-  background: var(--rbc-orange-50);
-  border: 1px solid var(--rbc-orange-200);
-  color: var(--rbc-orange-800);
+  background: var(--rbc-accent-bg);
+  border: 1px solid var(--rbc-accent-border);
+  color: var(--rbc-accent-text-strong);
 }
 
 /* ===== Section header ===== */
 .rbc-section-label {
   font-size: 13px;
   font-weight: 700;
-  color: var(--rbc-slate-700);
+  color: var(--rbc-text-body);
   letter-spacing: 0.01em;
 }
 
@@ -560,19 +740,19 @@
 
 /* ===== Vuetify nav-list active item override ===== */
 .rbc-sidebar .v-list-item--active {
-  background: var(--rbc-orange-50) !important;
-  color: var(--rbc-orange-700) !important;
+  background: var(--rbc-accent-bg) !important;
+  color: var(--rbc-accent-text-strong) !important;
   border-left: 3px solid var(--rbc-orange-500) !important;
   border-radius: 0 8px 8px 0 !important;
   font-weight: 600;
 }
 
 .rbc-sidebar .v-list-item--active .v-icon {
-  color: var(--rbc-orange-600) !important;
+  color: var(--rbc-accent-text) !important;
 }
 
 .rbc-sidebar .v-list-item:not(.v-list-item--active):hover {
-  background: var(--rbc-slate-50) !important;
+  background: var(--rbc-surface-subtle) !important;
   border-radius: 8px !important;
 }
 
@@ -586,6 +766,28 @@
   white-space: pre-line;
 }
 
+/* Toast เป็นพื้นพาสเทลตัวหนังสือดำ ธีมมืดใช้พื้นเข้มพร้อมแถบสีสถานะแทน */
+html[data-theme="dark"] .iziToast.iziToast-color-green {
+  background: var(--rbc-success-bg);
+  border-color: var(--rbc-success-border);
+}
+
+html[data-theme="dark"] .iziToast.iziToast-color-red {
+  background: var(--rbc-danger-bg);
+  border-color: var(--rbc-danger-border);
+}
+
+html[data-theme="dark"] .iziToast .iziToast-title,
+html[data-theme="dark"] .iziToast .iziToast-message {
+  color: var(--rbc-text-strong);
+}
+
+/* ไอคอนของ iziToast เป็นรูปสีดำฝังใน CSS */
+html[data-theme="dark"] .iziToast .iziToast-icon,
+html[data-theme="dark"] .iziToast .iziToast-close {
+  filter: invert(1);
+}
+
 /* ===== Form Fields ===== */
 
 /* Input background and default border */
@@ -593,11 +795,11 @@
 .v-field--variant-outlined .v-field__outline__notch::before,
 .v-field--variant-outlined .v-field__outline__notch::after,
 .v-field--variant-outlined .v-field__outline__end {
-  border-color: #e2e8f0;
+  border-color: var(--rbc-border);
 }
 
 .v-field--variant-outlined .v-field__overlay {
-  background-color: #f8fafc;
+  background-color: var(--rbc-field-bg);
   border-radius: var(--rbc-radius-input, 8px);
 }
 
@@ -622,11 +824,11 @@
 .v-field--error.v-field--variant-outlined .v-field__outline__notch::before,
 .v-field--error.v-field--variant-outlined .v-field__outline__notch::after,
 .v-field--error.v-field--variant-outlined .v-field__outline__end {
-  border-color: #f87171;
+  border-color: var(--rbc-field-error-border);
 }
 
 .v-field--error.v-field--variant-outlined .v-field__overlay {
-  background-color: #fff5f5;
+  background-color: var(--rbc-field-error-bg);
 }
 
 /* Remove native browser artifacts from Vuetify inputs */
@@ -641,82 +843,36 @@
   display: none !important;
 }
 
-/* Error message */
+/* สีเหลืองของธีมอ่านยากบนพื้นอ่อน ใช้สีข้อความเตือนของระบบแทน */
+.v-alert.text-warning .v-alert__content {
+  color: var(--rbc-warning-text);
+}
+
+/* Hint / error message */
+.v-input .v-messages {
+  opacity: 1;
+}
+
 .v-messages__message {
-  color: #dc2626;
+  color: var(--rbc-text-muted);
   font-size: 11px;
+  line-height: 1.5;
+}
+
+.v-input--error .v-messages__message {
+  color: var(--rbc-danger-strong);
 }
 
 /* Label */
 .v-label {
   font-size: 12px !important;
   font-weight: 600;
-  color: #64748b;
-}
-
-/* ===== Step Indicator ===== */
-.rbc-steps {
-  display: flex;
-  align-items: flex-start;
-  gap: 0;
-}
-
-.rbc-step {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-}
-
-.rbc-step--clickable {
-  cursor: pointer;
-}
-
-.rbc-step__dot {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: 700;
-  flex-shrink: 0;
-}
-
-.rbc-step__dot--done {
-  background: var(--rbc-orange-500);
-  color: #fff;
-}
-
-.rbc-step__dot--active {
-  background: var(--rbc-orange-500);
-  color: #fff;
-  box-shadow: 0 0 0 4px rgba(249, 115, 22, 0.15);
-}
-
-.rbc-step__dot--pending {
-  background: #e2e8f0;
-  color: #94a3b8;
-}
-
-.rbc-step__label {
-  font-size: 12px;
-  font-weight: 600;
-  color: #64748b;
-  white-space: nowrap;
-}
-
-.rbc-step__line {
-  flex: 1;
-  height: 2px;
-  background: #e2e8f0;
-  margin: 0 8px;
+  color: var(--rbc-text-muted);
 }
 
 /* ===== RBC Modal ===== */
 .rbc-modal {
-  background: #ffffff;
+  background: var(--rbc-surface);
   border-radius: 20px;
   overflow: hidden;
   box-shadow: var(--rbc-shadow-modal);
@@ -785,17 +941,17 @@
 
 .rbc-modal__footer {
   padding: 14px 24px 18px;
-  border-top: 1px solid #f1f5f9;
+  border-top: 1px solid var(--rbc-border-subtle);
   display: flex;
   justify-content: flex-end;
   gap: 8px;
   flex-shrink: 0;
-  background: #fafafa;
+  background: var(--rbc-surface-raised);
 }
 
 /* ===== RBC Danger Dialog ===== */
 .rbc-danger-dialog {
-  background: #ffffff;
+  background: var(--rbc-surface);
   border-radius: 20px;
   overflow: hidden;
   box-shadow: var(--rbc-shadow-modal);
@@ -811,25 +967,33 @@
   width: 60px;
   height: 60px;
   border-radius: 50%;
-  background: #fee2e2;
+  background: var(--rbc-danger-bg);
+  color: var(--rbc-danger-strong);
   display: flex;
   align-items: center;
   justify-content: center;
   margin-bottom: 16px;
 }
 
+.rbc-danger-dialog__icon-wrap--primary {
+  background: var(--rbc-accent-bg-strong);
+  color: var(--rbc-accent-text);
+}
+
 .rbc-danger-dialog__title {
   font-size: 18px;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--rbc-text-strong);
   margin-bottom: 8px;
 }
 
 .rbc-danger-dialog__text {
   font-size: 14px;
-  color: #64748b;
+  color: var(--rbc-text-muted);
   line-height: 1.6;
   margin-bottom: 24px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 .rbc-danger-dialog__actions {
@@ -848,7 +1012,7 @@
     position: static;
     max-height: none;
     border-right: 0;
-    border-bottom: 1px solid var(--rbc-slate-200);
+    border-bottom: 1px solid var(--rbc-border);
     overflow: visible;
   }
 
@@ -874,19 +1038,33 @@
     min-width: max-content;
   }
 
+  .rbc-sidebar__nav .v-list-item__prepend > .v-icon ~ .v-list-item__spacer {
+    width: 8px;
+  }
+
   .rbc-sidebar__footer {
     display: flex;
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
-    padding: 10px 8px;
+    padding: 6px 8px;
+  }
+
+  /* อีเมลกับปุ่มออกจากระบบอยู่แถวเดียวกัน ไม่กินพื้นที่จอมือถือ */
+  .rbc-sidebar__footer .rbc-sidebar__user {
+    flex: 1 1 0;
+    min-width: 0;
+    margin-bottom: 0;
   }
 
   .rbc-sidebar__footer .v-btn {
-    flex: 1 1 180px;
+    flex: 0 0 auto;
+    min-width: 0;
+    margin-top: 0 !important;
   }
 
   .rbc-sidebar__meta {
+    flex: 1 0 100%;
     margin-top: 0;
   }
 
@@ -917,7 +1095,7 @@
     align-items: stretch;
   }
 
-  .rbc-table-wrap .v-table {
+  .rbc-table-wrap .v-table__wrapper > table {
     min-width: 720px;
   }
 }
@@ -933,7 +1111,7 @@
 .rbc-form-field__label {
   font-size: 13px;
   font-weight: 700;
-  color: var(--rbc-slate-500);
+  color: var(--rbc-text-muted);
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -943,7 +1121,7 @@
 .rbc-form-field .v-field--variant-outlined .v-field__outline__notch::before,
 .rbc-form-field .v-field--variant-outlined .v-field__outline__notch::after,
 .rbc-form-field .v-field--variant-outlined .v-field__outline__end {
-  border-color: var(--rbc-slate-200);
+  border-color: var(--rbc-border);
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
@@ -973,7 +1151,7 @@
 .rbc-form-field .v-field--variant-outlined.v-field--error .v-field__outline__notch::before,
 .rbc-form-field .v-field--variant-outlined.v-field--error .v-field__outline__notch::after,
 .rbc-form-field .v-field--variant-outlined.v-field--error .v-field__outline__end {
-  border-color: var(--rbc-red-600);
+  border-color: var(--rbc-danger-strong);
 }
 
 .rbc-form-field .v-field--variant-outlined.v-field--error {
@@ -982,7 +1160,7 @@
 }
 
 .rbc-form-field .v-field--variant-outlined.v-field--error .v-field__overlay {
-  background-color: #fef2f2;
+  background-color: var(--rbc-danger-bg-soft);
   opacity: 1;
   border-radius: var(--rbc-radius-input);
 }
@@ -990,10 +1168,11 @@
 /* Input text size */
 .rbc-form-field .v-field__input {
   font-size: 16px;
-  color: var(--rbc-slate-900);
+  color: var(--rbc-text-strong);
   padding-top: 10px;
   padding-bottom: 10px;
-  min-height: unset;
+  /* ช่องเลือกที่ยังว่างไม่มีข้อความข้างใน ถ้าไม่กำหนดขั้นต่ำจะยุบเหลือครึ่งเดียว */
+  min-height: 44px;
 }
 
 /* Hint + error message text */

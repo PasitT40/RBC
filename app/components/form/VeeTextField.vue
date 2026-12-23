@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue"
+import { computed, useId } from "vue"
 import { useField } from "vee-validate"
 
 defineOptions({ inheritAttrs: false })
@@ -19,6 +19,7 @@ const modelValue = defineModel<string | number | null>({
   default: null,
 })
 
+const fieldId = useId()
 const hasFieldName = computed(() => Boolean(props.name))
 const field = props.name
   ? useField<string | number | null>(() => props.name as string)
@@ -48,8 +49,9 @@ const errorMessage = computed(() => {
 
 <template>
 <div class="rbc-form-field">
-  <label v-if="label" class="rbc-form-field__label">{{ label }}</label>
+  <label v-if="label" :for="fieldId" class="rbc-form-field__label">{{ label }}</label>
   <v-text-field
+    :id="fieldId"
     v-bind="$attrs"
     v-model="inputValue"
     :error-messages="errorMessage"

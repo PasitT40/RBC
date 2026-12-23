@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { useForm } from "vee-validate";
 import * as yup from "yup";
+import ConfirmDialog from "~/components/ConfirmDialog.vue";
+import { useUnsavedChangesGuard } from "~/composables/useUnsavedChangesGuard";
+import { parsePriceInput, snapshotForm } from "~/utils/productForm";
 import ProductEditorForm from "../../components/products/ProductEditorForm.vue";
 import { normalizeProductCondition } from "../../composables/firestore/condition";
 import { getPublicProductIssues, normalizeProductSlug } from "../../composables/firestore/publication";
@@ -38,10 +41,19 @@ const MAX_DETAIL_IMAGES = 10;
 const router = useRouter();
 const appToast = useAppToast();
 const { getCategories, getBrandsByCategory } = useCategoriesFirestore();
-const { createProduct } = useProductsFirestore();
+const { createProduct, getProductById } = useProductsFirestore();
+const route = useRoute();
 
 const loading = ref(false);
+const isHydrating = ref(false);
+const isSaved = ref(false);
+// ลิงก์ของสินค้าต้นทางเมื่อเปิดหน้านี้จาก "คัดลอกเป็นสินค้าใหม่"
+const copySourceSlug = ref("");
+const copySourceName = ref("");
 const taxonomyRefreshing = ref(false);
+const taxonomyError = ref("");
+const brandLoading = ref(false);
+const seoPanelOpen = ref(false);
 const categories = ref<Record<string, any>[]>([]);
 const brandMappings = ref<Record<string, any>[]>([]);
 const detailImageSlots = ref<DetailImageSlot[]>(Array.from({ length: MAX_DETAIL_IMAGES }, () => ({ file: null, preview: "" })));
@@ -67,7 +79,7 @@ const schema = yup.object({
     .url("ลิงก์ TikTok ยังไม่ถูกต้อง")
     .nullable()
     .optional(),
-  category_id: yup.string().required("กรุณาเลือกประเภทสินค้า"),
+  category_id: yup.string().required("กรุณาเลือกหมวดหมู่"),
   brand_id: yup.string().required("กรุณาเลือกแบรนด์"),
   cost_price: yup
     .number()
@@ -81,29 +93,28 @@ const schema = yup.object({
     .required("กรุณากรอกราคาขาย"),
   condition: yup
     .number()
-    .typeError("กรุณาระบุคุณภาพสินค้า")
-    .min(0, "คุณภาพสินค้าต้องอยู่ระหว่าง 0 ถึง 5")
-    .max(5, "คุณภาพสินค้าต้องอยู่ระหว่าง 0 ถึง 5")
-    .test("step", "คุณภาพสินค้าต้องเพิ่มทีละ 0.5", (value) =>
+    .typeError("กรุณาระบุสภาพสินค้า")
+    .min(0, "สภาพสินค้าต้องอยู่ระหว่าง 0 ถึง 5")
+    .max(5, "สภาพสินค้าต้องอยู่ระหว่าง 0 ถึง 5")
+    .test("step", "สภาพสินค้าต้องเพิ่มทีละ 0.5", (value) =>
       typeof value === "number" ? Number.isInteger(value * 2) : false)
-    .required("กรุณาระบุคุณภาพสินค้า"),
+    .required("กรุณาระบุสภาพสินค้า"),
   shutter: yup
     .string()
     .transform((value, originalValue) => (originalValue === "" || originalValue === null ? null : value))
-    .typeError("กรุณากรอกจำนวนชัตเตอร์")
     .nullable()
     .optional(),
   defect_detail: yup.string().trim().required("กรุณากรอกรายละเอียดตำหนิ"),
   free_gift_detail: yup.string().trim().default(""),
   image_files: yup.array().of(yup.mixed<File>()).when("show", {
     is: true,
-    then: (schema) => schema.min(1, "กรุณาใส่รูปสินค้าอย่างน้อย 1 รูปก่อนเปิดแสดงบนเว็บไซต์").required("กรุณาใส่รูปสินค้าอย่างน้อย 1 รูปก่อนเปิดแสดงบนเว็บไซต์"),
+    then: (schema) => schema.min(1, "กรุณาใส่รูปสินค้าอย่างน้อย 1 รูปก่อนเปิดแสดงบนหน้าเว็บ").required("กรุณาใส่รูปสินค้าอย่างน้อย 1 รูปก่อนเปิดแสดงบนหน้าเว็บ"),
     otherwise: (schema) => schema.default([]),
   }),
   show: yup.boolean().default(true),
 });
 
-const { errors, handleSubmit, setFieldValue, values, resetForm } = useForm<ProductCreateFormValues>({
+const { handleSubmit, setFieldValue, setValues, values, resetForm } = useForm<ProductCreateFormValues>({
   validationSchema: schema,
   initialValues: {
     name: "",
@@ -140,9 +151,6 @@ const brandOptions = computed<SelectOption[]>(() =>
   }))
 );
 
-const getErrorMessage = (error: unknown, fallback: string) =>
-  error instanceof Error && error.message ? error.message : fallback;
-
 const slugPreview = computed(() => normalizeProductSlug(values.name ?? ""));
 const skuPreview = "ระบบจะสร้างให้อัตโนมัติเมื่อบันทึก";
 const derivedCoverImageLabel = computed(() => {
@@ -156,8 +164,8 @@ const publicReadinessIssues = computed(() =>
     slug: slugPreview.value,
     category_id: values.category_id,
     brand_id: values.brand_id,
-    cost_price: typeof values.cost_price === "number" ? values.cost_price : Number.NaN,
-    sell_price: typeof values.sell_price === "number" ? values.sell_price : Number.NaN,
+    cost_price: parsePriceInput(values.cost_price),
+    sell_price: parsePriceInput(values.sell_price),
     condition: values.condition,
     shutter: values.shutter || null,
     defect_detail: values.defect_detail,
@@ -175,8 +183,27 @@ const loadCategories = async () => {
   categories.value = await getCategories({ isActive: true });
 };
 
-const loadBrands = async (categoryId: string) => {
-  brandMappings.value = categoryId ? await getBrandsByCategory(categoryId) : [];
+// เปลี่ยนหมวดหมู่เร็ว ๆ คำตอบเก่าอาจมาทีหลัง ต้องไม่เอาแบรนด์ของหมวดเดิมมาทับหมวดปัจจุบัน
+let brandRequestId = 0;
+const loadBrands = async (categoryId: string): Promise<boolean> => {
+  const requestId = ++brandRequestId;
+  brandLoading.value = Boolean(categoryId);
+  try {
+    const mappings = categoryId ? await getBrandsByCategory(categoryId) : [];
+    if (requestId !== brandRequestId) return false;
+    brandMappings.value = mappings;
+    return true;
+  } catch (error) {
+    if (requestId !== brandRequestId) return false;
+    throw error;
+  } finally {
+    if (requestId === brandRequestId) brandLoading.value = false;
+  }
+};
+
+const keepBrandIfAvailable = (brandId: string) => {
+  const isAvailable = brandMappings.value.some((item) => item.brand_id === brandId);
+  setFieldValue("brand_id", isAvailable ? brandId : "", false);
 };
 
 const refreshTaxonomy = async () => {
@@ -184,12 +211,11 @@ const refreshTaxonomy = async () => {
   try {
     await loadCategories();
     if (values.category_id) {
-      await loadBrands(values.category_id);
-      const hasSelectedBrand = brandMappings.value.some((item) => item.brand_id === values.brand_id);
-      if (!hasSelectedBrand) setFieldValue("brand_id", "");
+      if (await loadBrands(values.category_id)) keepBrandIfAvailable(values.brand_id);
     } else {
       brandMappings.value = [];
     }
+    taxonomyError.value = "";
     appToast.success("รีเฟรชหมวดหมู่และแบรนด์สำเร็จ");
   } catch (error) {
     console.error("รีเฟรชหมวดหมู่และแบรนด์ไม่สำเร็จ", error);
@@ -201,20 +227,20 @@ const refreshTaxonomy = async () => {
 
 watch(
   () => values.category_id,
-  async (categoryId, previousCategoryId) => {
-    if (!categoryId) {
-      brandMappings.value = [];
-      setFieldValue("brand_id", "");
-      return;
-    }
+  async (categoryId) => {
+    // ระหว่างเติมข้อมูลลงฟอร์ม แบรนด์ถูกโหลดและตั้งค่าไว้แล้ว
+    if (isHydrating.value) return;
 
-    await loadBrands(categoryId);
+    const previousBrandId = values.brand_id;
+    brandMappings.value = [];
+    setFieldValue("brand_id", "", false);
 
-    if (categoryId !== previousCategoryId) {
-      const hasSelectedBrand = brandMappings.value.some((item) => item.brand_id === values.brand_id);
-      if (!hasSelectedBrand) {
-        setFieldValue("brand_id", "");
-      }
+    try {
+      if ((await loadBrands(categoryId)) && categoryId) keepBrandIfAvailable(previousBrandId);
+      taxonomyError.value = "";
+    } catch (error) {
+      console.error("โหลดแบรนด์ไม่สำเร็จ", error);
+      taxonomyError.value = appToast.resolveErrorMessage(error, "โหลดแบรนด์ไม่สำเร็จ");
     }
   }
 );
@@ -253,6 +279,11 @@ watch(
   }
 );
 
+const initialSnapshot = snapshotForm(values);
+const { leaveDialogOpen, settleLeave } = useUnsavedChangesGuard(
+  () => !isSaved.value && snapshotForm(values) !== initialSnapshot
+);
+
 const goBack = () => {
   router.push("/products");
 };
@@ -262,7 +293,12 @@ const submit = handleSubmit(async (formValues) => {
   const selectedBrand = brandMappings.value.find((item) => item.brand_id === formValues.brand_id);
 
   if (!selectedCategory || !selectedBrand) {
-    appToast.error("เลือกประเภทสินค้าและแบรนด์ให้ครบก่อนบันทึก");
+    appToast.error("เลือกหมวดหมู่และแบรนด์ให้ครบก่อนบันทึก");
+    return;
+  }
+
+  if (copySourceSlug.value && slugPreview.value === copySourceSlug.value) {
+    appToast.error("ชื่อสินค้ายังซ้ำกับสินค้าต้นทาง กรุณาแก้ชื่อก่อนบันทึก");
     return;
   }
 
@@ -294,6 +330,7 @@ const submit = handleSubmit(async (formValues) => {
     });
 
     appToast.success(`สร้างสินค้าสำเร็จ (${created.sku})`);
+    isSaved.value = true;
     router.push("/products");
   } catch (error) {
     console.error("สร้างสินค้าไม่สำเร็จ", error);
@@ -302,12 +339,61 @@ const submit = handleSubmit(async (formValues) => {
     loading.value = false;
   }
 }, ({ errors: submitErrors }) => {
+  // ช่อง SEO อยู่ในแผงที่พับไว้ ถ้าไม่เปิดให้ ผู้ใช้จะไม่เห็นว่าผิดตรงไหน
+  if (submitErrors.seo_image) seoPanelOpen.value = true;
   const firstError = Object.values(submitErrors)[0];
   appToast.error(typeof firstError === "string" ? firstError : "เช็กข้อมูลที่ยังกรอกไม่ครบอีกนิด");
 });
 
+const prefillFromProduct = async (sourceId: string) => {
+  const source = await getProductById(sourceId);
+  if (!source) throw new Error("ไม่พบสินค้าต้นทาง อาจถูกลบไปแล้ว");
+
+  const hasCategory = categoryOptions.value.some((item) => item.value === source.category_id);
+  isHydrating.value = true;
+  try {
+    if (hasCategory) await loadBrands(source.category_id);
+    const hasBrand = hasCategory && brandMappings.value.some((item) => item.brand_id === source.brand_id);
+
+    // รูป ตำหนิ ชัตเตอร์ SKU ลิงก์ ข้อมูลการขาย และ SEO เป็นของเครื่องเดิม จึงไม่คัดลอก
+    setValues(
+      {
+        name: source.name ?? "",
+        category_id: hasCategory ? source.category_id : "",
+        brand_id: hasBrand ? source.brand_id : "",
+        cost_price: parsePriceInput(source.cost_price),
+        sell_price: parsePriceInput(source.sell_price),
+        condition: normalizeProductCondition(source.condition),
+        free_gift_detail: source.free_gift_detail ?? "",
+      },
+      false
+    );
+    copySourceName.value = source.name ?? "";
+    // ระบบสร้างลิงก์จากชื่อ จึงต้องเทียบกับลิงก์ที่ต้นทางใช้อยู่จริง
+    copySourceSlug.value = source.slug || normalizeProductSlug(source.name ?? "");
+    await nextTick();
+  } finally {
+    isHydrating.value = false;
+  }
+};
+
 onMounted(async () => {
-  await loadCategories();
+  try {
+    await loadCategories();
+  } catch (error) {
+    console.error("โหลดหมวดหมู่ไม่สำเร็จ", error);
+    taxonomyError.value = appToast.resolveErrorMessage(error, "โหลดหมวดหมู่ไม่สำเร็จ");
+  }
+
+  const sourceId = typeof route.query.copyFrom === "string" ? route.query.copyFrom : "";
+  if (!sourceId) return;
+
+  try {
+    await prefillFromProduct(sourceId);
+  } catch (error) {
+    console.error("คัดลอกข้อมูลสินค้าไม่สำเร็จ", error);
+    appToast.error(`คัดลอกข้อมูลสินค้าไม่สำเร็จ: ${appToast.resolveErrorMessage(error, "กรุณาลองใหม่")}`);
+  }
 });
 
 onBeforeUnmount(() => {
@@ -322,37 +408,44 @@ onBeforeUnmount(() => {
       <span>กรอกข้อมูลสินค้าใหม่</span>
     </TopbarTeleport>
     <product-editor-form
-    title="เพิ่มสินค้าใหม่"
     :save-loading="loading"
     :category-options="categoryOptions"
     :brand-options="brandOptions"
     :brand-disabled="!values.category_id"
+    :brand-loading="brandLoading"
+    :taxonomy-error="taxonomyError"
+    v-model:seo-panel-open="seoPanelOpen"
     :taxonomy-refresh-loading="taxonomyRefreshing"
     :slug-preview="slugPreview"
+    :copy-source-slug="copySourceSlug"
     :sku-value="skuPreview"
-    :seo-fallback-hint="'ถ้ายังไม่ได้กรอก SEO ระบบจะใช้ชื่อสินค้า รายละเอียด และรูปปกให้อัตโนมัติ'"
     :public-readiness-issues="publicReadinessIssues"
-    :hidden-info-message="'สินค้านี้จะถูกบันทึกแบบซ่อนไว้ก่อน และค่อยเปิดแสดงบนเว็บไซต์ภายหลังได้'"
+    :hidden-info-message="'สินค้านี้จะถูกบันทึกแบบซ่อนไว้ก่อน และค่อยเปิดแสดงบนหน้าเว็บภายหลังได้'"
     :publish-active="values.show"
     :image-hint="`รูปแรกจะถูกใช้เป็นรูปปกอัตโนมัติ${derivedCoverImageLabel ? ` ตอนนี้รูปปกคือ ${derivedCoverImageLabel}` : ''}`"
-    :current-step="1"
-    :cost-price="typeof values.cost_price === 'number' ? values.cost_price : undefined"
-    :sell-price="typeof values.sell_price === 'number' ? values.sell_price : undefined"
+    :cost-price="parsePriceInput(values.cost_price)"
+    :sell-price="parsePriceInput(values.sell_price)"
     @cancel="goBack"
     @submit="submit()"
     @refresh-taxonomy="refreshTaxonomy"
     @select-images="onDetailSelected"
   >
+    <template #summary>
+      <v-alert v-if="copySourceName" type="info" variant="tonal" class="mb-6">
+        คัดลอกจาก "{{ copySourceName }}" แล้ว กรุณาแก้ชื่อ ใส่รูป และกรอกตำหนิของเครื่องนี้ใหม่
+      </v-alert>
+    </template>
     <template #top-aside>
-      <v-sheet rounded="lg" color="grey-lighten-5" class="pa-4 fill-height">
+      <v-sheet rounded="lg" color="panel-soft" class="pa-4 fill-height">
         <v-row align="center">
           <v-col cols="12" sm="8">
-            <div class="text-body-2 font-weight-medium">แสดงสินค้านี้บนเว็บไซต์</div>
+            <div class="text-body-2 font-weight-medium">แสดงบนหน้าเว็บ</div>
             <div class="text-caption text-medium-emphasis">ถ้ายังเตรียมข้อมูลไม่ครบ สามารถซ่อนไว้ก่อนได้</div>
           </v-col>
           <v-col cols="12" sm="4" class="d-flex justify-end">
             <form-vee-switch
               name="show"
+              aria-label="แสดงบนหน้าเว็บ"
               color="primary"
               inset
               hide-details
@@ -361,11 +454,20 @@ onBeforeUnmount(() => {
           <v-col cols="12">
             <div class="text-caption text-medium-emphasis">SKU: {{ skuPreview }}</div>
             <div class="text-caption text-medium-emphasis">ลิงก์สินค้าที่ระบบจะสร้างให้: {{ slugPreview || "-" }}</div>
-            <div class="text-caption text-medium-emphasis">ถ้ายังไม่กรอก SEO ระบบจะใช้ชื่อสินค้า รายละเอียด และรูปปกให้อัตโนมัติ</div>
           </v-col>
         </v-row>
       </v-sheet>
     </template>
   </product-editor-form>
+
+    <ConfirmDialog
+      :model-value="leaveDialogOpen"
+      title="ออกโดยไม่บันทึก?"
+      text="ข้อมูลที่แก้ไว้ในหน้านี้ยังไม่ได้บันทึก ถ้าออกตอนนี้ข้อมูลจะหายไป"
+      confirm-label="ออกโดยไม่บันทึก"
+      cancel-label="อยู่หน้านี้ต่อ"
+      @confirm="settleLeave(true)"
+      @cancel="settleLeave(false)"
+    />
   </div>
 </template>

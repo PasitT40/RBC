@@ -1,4 +1,8 @@
 <script lang="ts" setup>
+import LoadError from "~/components/LoadError.vue";
+import { useThemeMode } from "~/composables/useThemeMode";
+import { CHART_THEME, chartTooltipStyle } from "~/utils/chartTheme";
+
 type ChartRow = {
   Product: string;
   qty: number;
@@ -6,17 +10,20 @@ type ChartRow = {
 };
 
 const dashboard = useDashboard();
+const appToast = useAppToast();
+const { mode } = useThemeMode();
 
 const dashboardStats = computed(() => dashboard.dashboardStats.value);
-const totalProducts = computed(() => dashboardStats.value?.total_products ?? 0);
+// null = ระบบไม่มีข้อมูลนี้ในช่วงเวลาที่เลือก (ต่างจาก 0) ส่วนเอกสารสรุปที่ยังไม่มีเลยนับเป็น 0
+const totalProducts = computed(() => (dashboardStats.value ? dashboardStats.value.total_products : 0));
 const totalSold = computed(() => dashboardStats.value?.total_sales_count ?? 0);
-const totalReserved = computed(() => dashboardStats.value?.reserved_products ?? 0);
+const totalReserved = computed(() => (dashboardStats.value ? dashboardStats.value.reserved_products : 0));
 const totalCostAmount = computed(() => Number(dashboardStats.value?.total_cost_amount ?? 0));
 const totalSalesAmount = computed(() => Number(dashboardStats.value?.total_sales_amount ?? 0));
 const totalProfitAmount = computed(() => Number(dashboardStats.value?.total_profit_amount ?? 0));
 
 const formatInteger = (value: number | null | undefined) =>
-  Number(value ?? 0).toLocaleString("th-TH");
+  value === null || value === undefined ? "–" : Number(value).toLocaleString("th-TH");
 
 const formatCurrency = (value: number | null | undefined) =>
   `฿ ${Number(value ?? 0).toLocaleString("th-TH")}`;
@@ -35,35 +42,59 @@ const chartRows = computed<ChartRow[]>(() =>
 
 const hasChartRows = computed(() => chartRows.value.length > 0);
 
+const chartColors = computed(() => CHART_THEME[mode.value]);
+
 const chartOption = computed(() => ({
   tooltip: {
     trigger: "axis",
-    axisPointer: { type: "shadow" },
+    axisPointer: { type: "shadow", shadowStyle: { color: chartColors.value.shadow } },
+    ...chartTooltipStyle(mode.value),
   },
   dataset: {
     dimensions: ["Product", "qty", "amount"],
     source: chartRows.value,
   },
-  xAxis: { type: "category" },
-  yAxis: {},
+  xAxis: {
+    type: "category",
+    axisLabel: { color: chartColors.value.text },
+    axisLine: { lineStyle: { color: chartColors.value.axis } },
+  },
+  yAxis: {
+    axisLabel: { color: chartColors.value.text },
+    splitLine: { lineStyle: { color: chartColors.value.split } },
+  },
   series: [
     {
       type: "bar",
       encode: { x: "Product", y: "amount" },
       name: "มูลค่ายอดขาย",
-      itemStyle: { color: "#f97316" },
+      itemStyle: { color: chartColors.value.bar },
     },
   ],
 }));
 
 // Period selector
-const selectedPeriod = ref<"month" | "3m" | "year" | null>(null);
+type Period = "all" | "month" | "3m" | "year";
 
-const setPeriod = (period: "month" | "3m" | "year") => {
+const PERIODS: Array<{ label: string; value: Period }> = [
+  { label: "ทั้งหมด", value: "all" },
+  { label: "เดือนนี้", value: "month" },
+  { label: "3 เดือน", value: "3m" },
+  { label: "ปีนี้", value: "year" },
+];
+
+const selectedPeriod = ref<Period>("all");
+const isAllTime = computed(() => selectedPeriod.value === "all");
+
+const setPeriod = (period: Period) => {
   selectedPeriod.value = period;
   const now = new Date();
   const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-  if (period === "month") {
+  if (period === "all") {
+    dashboard.month.value = "";
+    dashboard.fromMonth.value = "";
+    dashboard.toMonth.value = "";
+  } else if (period === "month") {
     dashboard.month.value = currentMonth;
     dashboard.fromMonth.value = "";
     dashboard.toMonth.value = "";
@@ -92,7 +123,7 @@ const financialCards = computed(() => [
     key: "cost",
     label: "ต้นทุนทั้งหมด",
     icon: "mdi-wallet-outline",
-    color: "#64748b",
+    color: "var(--rbc-tone-neutral)",
     value: formatCurrency(totalCostAmount.value),
   },
   {
@@ -123,12 +154,14 @@ onMounted(() => {
     </TopbarTeleport>
 
     <TopbarTeleport to="#rbc-topbar-actions">
-      <div class="tw:flex tw:items-center tw:gap-2">
+      <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
         <button
-          v-for="p in [{ label: 'เดือนนี้', value: 'month' }, { label: '3 เดือน', value: '3m' }, { label: 'ปีนี้', value: 'year' }]"
+          v-for="p in PERIODS"
           :key="p.value"
+          type="button"
+          :aria-pressed="selectedPeriod === p.value"
           :class="['rbc-filter-chip', selectedPeriod === p.value ? 'rbc-filter-chip--active' : '']"
-          @click="setPeriod(p.value as 'month' | '3m' | 'year')"
+          @click="setPeriod(p.value)"
         >
           {{ p.label }}
         </button>
@@ -136,7 +169,15 @@ onMounted(() => {
     </TopbarTeleport>
 
     <div class="rbc-page-container">
-      <div v-if="!dashboard.loading.value">
+      <LoadError
+        v-if="dashboard.error.value && !dashboard.loading.value"
+        class="rbc-card"
+        title="โหลดข้อมูลแดชบอร์ดไม่สำเร็จ"
+        :message="appToast.resolveErrorMessage(dashboard.error.value)"
+        @retry="dashboard.loadDashboard()"
+      />
+
+      <div v-else-if="!dashboard.loading.value">
         <!-- KPI stat cards -->
         <v-row>
           <v-col cols="12" sm="6" md="3">
@@ -146,7 +187,7 @@ onMounted(() => {
               </div>
               <div class="rbc-stat-card__label">สินค้าทั้งหมด</div>
               <div class="rbc-stat-card__value">{{ formatInteger(totalProducts) }}</div>
-              <div class="rbc-stat-card__delta">รวมทุกสถานะ</div>
+              <div class="rbc-stat-card__delta">{{ isAllTime ? "รวมทุกสถานะ" : "ดูได้เฉพาะช่วงทั้งหมด" }}</div>
             </div>
           </v-col>
 
@@ -168,7 +209,7 @@ onMounted(() => {
               </div>
               <div class="rbc-stat-card__label">จองแล้ว</div>
               <div class="rbc-stat-card__value">{{ formatInteger(totalReserved) }}</div>
-              <div class="rbc-stat-card__delta">รอปิดขาย</div>
+              <div class="rbc-stat-card__delta">{{ isAllTime ? "รอปิดขาย" : "ดูได้เฉพาะช่วงทั้งหมด" }}</div>
             </div>
           </v-col>
 
@@ -193,7 +234,7 @@ onMounted(() => {
                   <v-icon size="16" :color="card.color">{{ card.icon }}</v-icon>
                   {{ card.label }}
                 </div>
-                <span class="tw:text-xs tw:text-slate-400">{{ periodLabel }}</span>
+                <span class="tw:text-xs tw:text-slate-500">{{ periodLabel }}</span>
               </div>
               <div class="rbc-card__body">
                 <div :style="{ color: card.color }" class="tw:text-[22px] tw:font-bold">{{ card.value }}</div>
@@ -203,13 +244,13 @@ onMounted(() => {
         </v-row>
 
         <!-- Chart card -->
-        <div class="rbc-card tw:mt-4">
+        <div class="rbc-card mt-4">
           <div class="rbc-card__header">
             <div class="rbc-card__title">
               <v-icon size="16" color="primary">mdi-chart-bar</v-icon>
               ยอดขายตามแบรนด์
             </div>
-            <NuxtLink to="/report" style="font-size: 12px; color: var(--rbc-orange-600); text-decoration: none; font-weight: 500;">
+            <NuxtLink to="/report" style="font-size: 12px; color: var(--rbc-accent-text); text-decoration: none; font-weight: 500;">
               ดูรายงานทั้งหมด &rarr;
             </NuxtLink>
           </div>
@@ -217,7 +258,7 @@ onMounted(() => {
             <div v-if="hasChartRows" style="height: 300px; width: 100%">
               <VChart class="chart" :option="chartOption" autoresize />
             </div>
-            <div v-else class="tw:flex tw:min-h-[300px] tw:items-center tw:justify-center tw:px-6 tw:text-sm tw:text-slate-400">
+            <div v-else class="tw:flex tw:min-h-[300px] tw:items-center tw:justify-center tw:px-6 tw:text-sm tw:text-slate-500">
               ยังไม่มียอดขายสำหรับช่วงเวลานี้
             </div>
           </div>

@@ -1,5 +1,9 @@
 <script setup lang="ts">
-const { isLoading, message } = useGlobalLoading();
+import { useThemeMode } from "~/composables/useThemeMode";
+
+const { isLoading, isBlocking, message } = useGlobalLoading();
+const { initThemeMode } = useThemeMode();
+initThemeMode();
 </script>
 
 <template>
@@ -14,19 +18,20 @@ const { isLoading, message } = useGlobalLoading();
     />
 
     <VOverlay
-      :model-value="isLoading"
+      :model-value="isBlocking"
       persistent
       class="d-flex align-center justify-center"
-      scrim="rgba(255, 255, 255, 0.32)"
+      scrim="var(--rbc-overlay-scrim)"
     >
-      <div class="tw:flex tw:min-w-[220px] tw:flex-col tw:items-center tw:gap-4 tw:rounded-2xl tw:bg-white tw:px-8 tw:py-7 tw:shadow-xl">
+      <div class="tw:flex tw:min-w-[220px] tw:flex-col tw:items-center tw:gap-4 tw:rounded-2xl tw:px-8 tw:py-7 tw:shadow-xl"
+        style="background: var(--rbc-surface)">
         <VProgressCircular
           indeterminate
           color="#f5962f"
           size="54"
           width="5"
         />
-        <div class="tw:text-sm tw:font-semibold tw:text-neutral-700">{{ message }}</div>
+        <div class="tw:text-sm tw:font-semibold tw:text-slate-700">{{ message }}</div>
       </div>
     </VOverlay>
 

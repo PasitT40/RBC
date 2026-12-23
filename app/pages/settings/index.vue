@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import ConfirmDialog from "~/components/ConfirmDialog.vue";
+import LoadError from "~/components/LoadError.vue";
+import { useUnsavedChangesGuard } from "~/composables/useUnsavedChangesGuard";
+import { parsePriceInput, snapshotForm } from "~/utils/productForm";
+
 type EditableBanner = {
   id: string;
   image_url: string;
@@ -20,9 +25,14 @@ const { getSiteSettings, updateSiteSettings } = useBackofficeFirestore();
 const appToast = useAppToast();
 
 const loading = ref(false);
+// บันทึกได้เฉพาะหลังโหลดสำเร็จเท่านั้น ฟอร์มว่างจากการโหลดพลาดจะไปลบแบนเนอร์และเครดิตทั้งหมด
+const isLoaded = ref(false);
+const loadError = ref("");
+const savedSnapshot = ref("");
+const autoSlideError = ref("");
 const saving = ref(false);
 const activeTab = ref('banners');
-const bannerAutoSlideSec = ref(5);
+const bannerAutoSlideSec = ref<number | string>(5);
 const banners = ref<EditableBanner[]>([]);
 const credits = ref<EditableCredit[]>([]);
 
@@ -82,13 +92,28 @@ const fillForm = async () => {
   ensureRows();
 };
 
+const takeSnapshot = () =>
+  snapshotForm({
+    autoSlide: bannerAutoSlideSec.value,
+    banners: banners.value.map(({ id, image_url, active, order, file }) => ({ id, image_url, active, order, file })),
+    credits: credits.value.map(({ id, image_url, order, file }) => ({ id, image_url, order, file })),
+  });
+
+const hasUnsavedChanges = () => isLoaded.value && takeSnapshot() !== savedSnapshot.value;
+const { leaveDialogOpen, settleLeave } = useUnsavedChangesGuard(hasUnsavedChanges);
+
 const loadSettings = async () => {
   loading.value = true;
+  isLoaded.value = false;
+  loadError.value = "";
+  autoSlideError.value = "";
   try {
     await fillForm();
+    savedSnapshot.value = takeSnapshot();
+    isLoaded.value = true;
   } catch (error) {
     console.error("โหลดการตั้งค่าหน้าเว็บไม่สำเร็จ", error);
-    appToast.error(error, "โหลดการตั้งค่าหน้าเว็บไม่สำเร็จ");
+    loadError.value = appToast.resolveErrorMessage(error, "โหลดการตั้งค่าหน้าเว็บไม่สำเร็จ");
   } finally {
     loading.value = false;
   }
@@ -145,11 +170,22 @@ const onCancel = async () => {
 };
 
 const onSave = async () => {
+  if (!isLoaded.value || saving.value) return;
+
+  const autoSlideSec = parsePriceInput(bannerAutoSlideSec.value);
+  if (autoSlideSec === undefined || autoSlideSec < 1) {
+    autoSlideError.value = "กรุณาใส่จำนวนวินาที ตั้งแต่ 1 ขึ้นไป";
+    activeTab.value = "banners";
+    appToast.error(autoSlideError.value);
+    return;
+  }
+  autoSlideError.value = "";
+
   saving.value = true;
   try {
     normalizeOrders();
     await updateSiteSettings({
-      banner_auto_slide_sec: Number(bannerAutoSlideSec.value || 5),
+      banner_auto_slide_sec: autoSlideSec,
       banners: banners.value.map((item, index) => ({
         id: item.id || `banner-${index + 1}`,
         image_url: item.file ? undefined : item.image_url,
@@ -185,13 +221,13 @@ onBeforeUnmount(() => {
 <template>
   <div>
     <TopbarTeleport to="#rbc-topbar-subtitle">
-      <span>{{ banners.length }} แบนเนอร์ · {{ credits.length }} เครดิต</span>
+      <span v-if="isLoaded">{{ banners.length }} แบนเนอร์ · {{ credits.length }} เครดิต</span>
     </TopbarTeleport>
     <TopbarTeleport to="#rbc-topbar-actions">
-      <v-btn variant="outlined" color="grey-darken-1" :disabled="saving" @click="onCancel()">
+      <v-btn variant="outlined" color="neutral" :disabled="saving || loading" @click="onCancel()">
         ยกเลิกการแก้ไข
       </v-btn>
-      <v-btn class="rbc-btn-primary ml-2" :loading="saving" @click="onSave()">
+      <v-btn class="rbc-btn-primary ml-2" :loading="saving" :disabled="!isLoaded" @click="onSave()">
         บันทึกการเปลี่ยนแปลง
       </v-btn>
     </TopbarTeleport>
@@ -200,6 +236,14 @@ onBeforeUnmount(() => {
       <div v-if="loading" class="settings-loading">
         <v-progress-circular indeterminate color="primary" size="48" />
       </div>
+
+      <LoadError
+        v-else-if="loadError"
+        class="rbc-card"
+        title="โหลดการตั้งค่าหน้าเว็บไม่สำเร็จ"
+        :message="`${loadError} ปุ่มบันทึกถูกปิดไว้จนกว่าจะโหลดสำเร็จ เพื่อไม่ให้แบนเนอร์เดิมหาย`"
+        @retry="loadSettings()"
+      />
 
       <template v-else>
         <div class="settings-tabs-container">
@@ -213,15 +257,21 @@ onBeforeUnmount(() => {
           <v-window-item value="banners">
             <section class="settings-section">
               <div class="settings-slide-strip">
-                <span class="settings-slide-strip__label">เลื่อนแบนเนอร์ทุกกี่วินาที</span>
+                <label for="banner-auto-slide" class="settings-slide-strip__label">เลื่อนแบนเนอร์อัตโนมัติทุก</label>
                 <v-text-field
+                  id="banner-auto-slide"
                   v-model="bannerAutoSlideSec"
                   class="settings-slide-strip__field"
                   type="number"
                   min="1"
+                  suffix="วินาที"
                   variant="outlined"
                   density="compact"
-                  hide-details
+                  hint="แนะนำ 3-8 วินาที"
+                  persistent-hint
+                  hide-details="auto"
+                  :error-messages="autoSlideError"
+                  @update:model-value="autoSlideError = ''"
                 />
               </div>
 
@@ -415,6 +465,16 @@ onBeforeUnmount(() => {
         </v-window>
       </template>
     </div>
+
+    <ConfirmDialog
+      :model-value="leaveDialogOpen"
+      title="ออกโดยไม่บันทึก?"
+      text="การตั้งค่าที่แก้ไว้ยังไม่ได้บันทึก ถ้าออกตอนนี้ข้อมูลจะหายไป"
+      confirm-label="ออกโดยไม่บันทึก"
+      cancel-label="อยู่หน้านี้ต่อ"
+      @confirm="settleLeave(true)"
+      @cancel="settleLeave(false)"
+    />
   </div>
 </template>
 
@@ -434,9 +494,9 @@ onBeforeUnmount(() => {
 .settings-tabs-container {
   margin-bottom: 14px;
   overflow: hidden;
-  border: 1px solid var(--rbc-slate-200);
+  border: 1px solid var(--rbc-border);
   border-radius: 14px;
-  background: #ffffff;
+  background: var(--rbc-surface);
   box-shadow: var(--rbc-shadow-soft);
 }
 
@@ -456,27 +516,27 @@ onBeforeUnmount(() => {
   gap: 14px;
   align-items: center;
   padding: 14px 22px;
-  border-bottom: 1px solid var(--rbc-slate-100);
-  background: var(--rbc-slate-50);
+  border-bottom: 1px solid var(--rbc-border-subtle);
+  background: var(--rbc-surface-subtle);
 }
 
 .settings-slide-strip__label {
-  color: var(--rbc-slate-700);
+  color: var(--rbc-text-body);
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
 }
 
 .settings-slide-strip__field {
-  max-width: 140px;
+  max-width: 220px;
 }
 
 .settings-section {
   margin-top: 14px;
   overflow: hidden;
-  border: 1px solid var(--rbc-slate-200);
+  border: 1px solid var(--rbc-border);
   border-radius: 18px;
-  background: #ffffff;
+  background: var(--rbc-surface);
   box-shadow: var(--rbc-shadow-soft);
 }
 
@@ -486,7 +546,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   padding: 18px 22px;
-  border-bottom: 1px solid var(--rbc-slate-100);
+  border-bottom: 1px solid var(--rbc-border-subtle);
 }
 
 .settings-section__heading {
@@ -498,7 +558,7 @@ onBeforeUnmount(() => {
 
 .settings-section__heading h2 {
   margin: 0;
-  color: var(--rbc-slate-900);
+  color: var(--rbc-text-strong);
   font-size: 16px;
   font-weight: 800;
   line-height: 1.25;
@@ -506,7 +566,7 @@ onBeforeUnmount(() => {
 
 .settings-section__heading p {
   margin: 3px 0 0;
-  color: var(--rbc-slate-500);
+  color: var(--rbc-text-muted);
   font-size: 12px;
   line-height: 1.35;
 }
@@ -517,16 +577,16 @@ onBeforeUnmount(() => {
   height: 38px;
   flex: 0 0 auto;
   place-items: center;
-  border: 1px solid var(--rbc-orange-200);
+  border: 1px solid var(--rbc-accent-border);
   border-radius: 11px;
-  background: var(--rbc-orange-50);
-  color: var(--rbc-orange-600);
+  background: var(--rbc-accent-bg);
+  color: var(--rbc-accent-text);
 }
 
 .settings-section__icon--soft {
-  border-color: #bfdbfe;
-  background: #eff6ff;
-  color: #2563eb;
+  border-color: var(--rbc-info-border);
+  background: var(--rbc-info-bg);
+  color: var(--rbc-info-text);
 }
 
 .settings-section__body {
@@ -539,10 +599,10 @@ onBeforeUnmount(() => {
   align-items: center;
   min-height: 116px;
   padding: 22px;
-  border: 1px dashed var(--rbc-slate-200);
+  border: 1px dashed var(--rbc-border);
   border-radius: 14px;
-  background: var(--rbc-slate-50);
-  color: var(--rbc-slate-500);
+  background: var(--rbc-surface-subtle);
+  color: var(--rbc-text-muted);
 }
 
 .settings-empty strong,
@@ -552,7 +612,7 @@ onBeforeUnmount(() => {
 
 .settings-empty strong {
   margin-bottom: 3px;
-  color: var(--rbc-slate-900);
+  color: var(--rbc-text-strong);
   font-size: 14px;
 }
 
@@ -567,13 +627,13 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   place-items: center;
   border-radius: 13px;
-  background: var(--rbc-orange-100);
-  color: var(--rbc-orange-600);
+  background: var(--rbc-accent-bg-strong);
+  color: var(--rbc-accent-text);
 }
 
 .settings-empty__icon--soft {
-  background: #dbeafe;
-  color: #2563eb;
+  background: var(--rbc-info-bg);
+  color: var(--rbc-info-text);
 }
 
 .settings-banner-list {
@@ -587,17 +647,17 @@ onBeforeUnmount(() => {
   gap: 16px;
   align-items: start;
   padding: 14px;
-  border: 1px solid var(--rbc-slate-200);
+  border: 1px solid var(--rbc-border);
   border-radius: 16px;
-  background: var(--rbc-slate-50);
+  background: var(--rbc-surface-subtle);
 }
 
 .settings-banner-preview {
   overflow: hidden;
   min-height: 164px;
-  border: 1px solid var(--rbc-slate-200);
+  border: 1px solid var(--rbc-border);
   border-radius: 12px;
-  background: #ffffff;
+  background: var(--rbc-surface);
 }
 
 .settings-banner-preview :deep(.v-img) {
@@ -610,7 +670,7 @@ onBeforeUnmount(() => {
   min-height: inherit;
   place-content: center;
   gap: 7px;
-  color: var(--rbc-slate-400);
+  color: var(--rbc-text-muted);
   text-align: center;
   font-size: 12px;
   font-weight: 700;
@@ -630,7 +690,7 @@ onBeforeUnmount(() => {
 }
 
 .settings-item-title strong {
-  color: var(--rbc-slate-900);
+  color: var(--rbc-text-strong);
   font-size: 14px;
   font-weight: 800;
 }
@@ -638,8 +698,8 @@ onBeforeUnmount(() => {
 .settings-status {
   padding: 4px 9px;
   border-radius: 99px;
-  background: #dcfce7;
-  color: #15803d;
+  background: var(--rbc-success-bg);
+  color: var(--rbc-success-text);
   font-size: 11px;
   font-weight: 800;
   line-height: 1;
@@ -647,8 +707,8 @@ onBeforeUnmount(() => {
 }
 
 .settings-status--muted {
-  background: var(--rbc-slate-100);
-  color: var(--rbc-slate-500);
+  background: var(--rbc-surface-muted);
+  color: var(--rbc-text-secondary);
 }
 
 .settings-inline-controls {
@@ -670,9 +730,9 @@ onBeforeUnmount(() => {
 
 .settings-upload :deep(.rbc-upload-zone) {
   padding: 12px;
-  border-color: var(--rbc-slate-200);
+  border-color: var(--rbc-border);
   border-radius: 14px;
-  background: #ffffff;
+  background: var(--rbc-surface);
   text-align: left;
 }
 
@@ -701,17 +761,17 @@ onBeforeUnmount(() => {
   gap: 11px;
   align-content: start;
   padding: 14px;
-  border: 1px solid var(--rbc-slate-200);
+  border: 1px solid var(--rbc-border);
   border-radius: 16px;
-  background: var(--rbc-slate-50);
+  background: var(--rbc-surface-subtle);
 }
 
 .settings-credit-preview {
   overflow: hidden;
   min-height: 156px;
-  border: 1px solid var(--rbc-slate-200);
+  border: 1px solid var(--rbc-border);
   border-radius: 12px;
-  background: #ffffff;
+  background: var(--rbc-surface);
 }
 
 .settings-credit-preview :deep(.v-img) {

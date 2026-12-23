@@ -51,7 +51,7 @@ export function getPublicProductIssues(product: Partial<ProductInput & ProductRe
   } else if (!isValidProductSlug(slug)) {
     issues.push("ลิงก์สินค้ายังไม่ถูกต้อง");
   }
-  if (!categoryId) issues.push("กรุณาเลือกประเภทสินค้า");
+  if (!categoryId) issues.push("กรุณาเลือกหมวดหมู่");
   if (!brandId) issues.push("กรุณาเลือกแบรนด์");
   if (typeof product.cost_price !== "number" || Number.isNaN(costPrice)) {
     issues.push("กรุณาใส่ราคาทุน");
@@ -60,7 +60,7 @@ export function getPublicProductIssues(product: Partial<ProductInput & ProductRe
     issues.push("กรุณาใส่ราคาขาย");
   }
   if (!hasCondition || Number.isNaN(normalizeProductCondition(product.condition, Number.NaN))) {
-    issues.push("กรุณาระบุคุณภาพสินค้า");
+    issues.push("กรุณาระบุสภาพสินค้า");
   }
   if (!defectDetail) issues.push("กรุณาใส่รายละเอียดตำหนิ");
   if (!hasImage) issues.push("กรุณาใส่รูปสินค้าอย่างน้อย 1 รูป");

@@ -61,14 +61,13 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #fff7ed 0%, #fed7aa 50%, #f97316 100%);
   padding: 24px;
 }
 
 .login-card {
   width: 100%;
   max-width: 420px;
-  background: #ffffff;
+  background: var(--rbc-surface);
   border-radius: 24px;
   padding: 40px 40px 36px;
   box-shadow: 0 24px 64px rgba(15, 23, 42, 0.18);
@@ -85,7 +84,7 @@ onMounted(() => {
   width: 48px;
   height: 48px;
   border-radius: 14px;
-  background: #ffffff;
+  background: var(--rbc-logo-tile);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -103,29 +102,29 @@ onMounted(() => {
 .login-card__brand-name {
   font-size: 18px;
   font-weight: 800;
-  color: #0f172a;
+  color: var(--rbc-text-strong);
 }
 
 .login-card__title {
   font-size: 22px;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--rbc-text-strong);
   margin-bottom: 4px;
 }
 
 .login-card__subtitle {
   font-size: 14px;
-  color: #64748b;
+  color: var(--rbc-text-muted);
   margin-bottom: 28px;
 }
 
 .login-card__error {
-  background: #fff5f5;
-  border-left: 4px solid #f87171;
+  background: var(--rbc-field-error-bg);
+  border-left: 4px solid var(--rbc-field-error-border);
   border-radius: 8px;
   padding: 10px 14px;
   font-size: 13px;
-  color: #dc2626;
+  color: var(--rbc-danger-strong);
   margin-bottom: 16px;
 }
 
@@ -136,12 +135,12 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   gap: 12px;
-  background: #ffffff;
-  border: 1.5px solid #e2e8f0;
+  background: var(--rbc-surface);
+  border: 1.5px solid var(--rbc-border);
   border-radius: 12px;
   font-size: 14px;
   font-weight: 600;
-  color: #334155;
+  color: var(--rbc-text-body);
   cursor: pointer;
   transition: all 0.15s;
 }

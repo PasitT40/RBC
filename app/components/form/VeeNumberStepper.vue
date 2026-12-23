@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, useId } from "vue";
 import { useField } from "vee-validate";
 
 defineOptions({ inheritAttrs: false });
@@ -10,18 +10,22 @@ const props = withDefaults(defineProps<{
   max?: number;
   step?: number;
   label?: string;
+  /** คำอธิบายใต้ช่อง ถ้าไม่ใส่จะแสดงช่วงค่าที่ปรับได้ */
+  hint?: string;
 }>(), {
   name: undefined,
   min: 0,
   max: 5,
   step: 0.5,
   label: "",
+  hint: "",
 });
 
 const modelValue = defineModel<number | null>({
   default: null,
 });
 
+const fieldId = useId();
 const hasFieldName = computed(() => Boolean(props.name));
 const field = props.name
   ? useField<number | null>(() => props.name as string)
@@ -65,10 +69,11 @@ const increment = () => {
 
 <template>
   <div class="vee-number-stepper">
-    <div v-if="props.label" class="rbc-section-label mb-2">{{ props.label }}</div>
+    <label v-if="props.label" :for="fieldId" class="rbc-section-label mb-2 d-block">{{ props.label }}</label>
     <div class="vee-number-stepper__controls">
       <v-btn
         icon="mdi-minus"
+        :aria-label="`ลด${props.label}`"
         variant="tonal"
         color="primary"
         size="36"
@@ -76,6 +81,8 @@ const increment = () => {
         @click="decrement"
       />
       <v-text-field
+        :id="fieldId"
+        :aria-describedby="`${fieldId}-hint`"
         v-bind="$attrs"
         :model-value="displayValue"
         readonly
@@ -86,6 +93,7 @@ const increment = () => {
       />
       <v-btn
         icon="mdi-plus"
+        :aria-label="`เพิ่ม${props.label}`"
         variant="tonal"
         color="primary"
         size="36"
@@ -93,8 +101,8 @@ const increment = () => {
         @click="increment"
       />
     </div>
-    <div class="tw:text-xs tw:text-slate-400 tw:mt-2">
-      ปรับได้ตั้งแต่ {{ props.min.toFixed(1) }} ถึง {{ props.max.toFixed(1) }} ทีละ {{ props.step.toFixed(1) }}
+    <div :id="`${fieldId}-hint`" class="tw:text-xs tw:text-slate-500 tw:mt-2">
+      {{ props.hint || `ปรับได้ตั้งแต่ ${props.min.toFixed(1)} ถึง ${props.max.toFixed(1)} ทีละ ${props.step.toFixed(1)}` }}
     </div>
     <div v-if="errorMessage" class="text-caption text-error mt-1">{{ errorMessage }}</div>
   </div>

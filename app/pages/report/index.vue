@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { format } from "date-fns";
 import type { DataTableHeader, DataTableSortItem } from "vuetify";
-import type { DashboardBrandStatsRecord, DashboardStatsRecord, OrderRecord } from "~/composables/firestore/types";
+import LoadError from "~/components/LoadError.vue";
+import type { DashboardBrandStatsRecord, DashboardStatsRecord, OrderRecord, PageCursor } from "~/composables/firestore/types";
 
 type ReportRow = {
   id: string;
@@ -19,7 +20,14 @@ type ReportRow = {
 const { getDashboardStats, getDashboardBrandStats, getReportPage } = useBackofficeFirestore();
 const appToast = useAppToast();
 
+const TABLE_PAGE_SIZE = 100;
+const EXPORT_PAGE_SIZE = 500;
+
 const loading = ref(false);
+const loadError = ref("");
+const loadingMore = ref(false);
+const nextCursor = shallowRef<PageCursor>(null);
+const hasMore = ref(false);
 const exporting = ref(false);
 const fromMonth = ref("");
 const toMonth = ref("");
@@ -92,23 +100,7 @@ const chartData = computed(() =>
   }))
 );
 
-const summaryCards = computed(() => [
-  {
-    title: "ต้นทุนทั้งหมด",
-    value: formatMoney(stats.value?.total_cost_amount ?? 0),
-    valueClass: "report-text-cost",
-  },
-  {
-    title: "ยอดขายทั้งหมด",
-    value: formatMoney(stats.value?.total_sales_amount ?? 0),
-    valueClass: "report-text-sales",
-  },
-  {
-    title: "กำไรสุทธิ",
-    value: formatMoney(stats.value?.total_profit_amount ?? 0),
-    valueClass: getProfitToneClass(stats.value?.total_profit_amount ?? 0),
-  },
-]);
+const totalSalesCount = computed(() => Number(stats.value?.total_sales_count ?? 0));
 
 const reportFilter = computed(() => {
   if (fromMonth.value || toMonth.value) {
@@ -121,48 +113,99 @@ const reportFilter = computed(() => {
   return {};
 });
 
+const toReportRow = (item: OrderRecord): ReportRow => ({
+  id: item.id,
+  sku: String(item.product_snapshot?.sku ?? "-"),
+  category_name: String(item.product_snapshot?.category_name ?? "-"),
+  name: String(item.product_snapshot?.name ?? "-"),
+  brand_name: String(item.brand_name ?? item.product_snapshot?.brand_name ?? "-"),
+  sold_at: item.sold_at,
+  cost_price_at_sale: Number(item.cost_price_at_sale ?? 0),
+  sold_price: Number(item.sold_price ?? 0),
+  profit: Number(item.profit ?? 0),
+  sold_channel: String(item.sold_channel ?? "-"),
+});
+
+// เปลี่ยนช่วงเดือนเร็ว ๆ คำตอบของช่วงเก่าอาจมาทีหลัง ใช้เฉพาะคำขอล่าสุด
+let latestRequestId = 0;
+
 const loadReport = async () => {
+  const requestId = ++latestRequestId;
   loading.value = true;
+  loadError.value = "";
   try {
     const filter = reportFilter.value;
     const [dashboardStats, dashboardBrandStats, reportPage] = await Promise.all([
       getDashboardStats(filter),
       getDashboardBrandStats({ ...filter, count: 8 }),
-      getReportPage({ ...filter, pageSize: 100 }),
+      getReportPage({ ...filter, pageSize: TABLE_PAGE_SIZE }),
     ]);
+    if (requestId !== latestRequestId) return;
 
     stats.value = dashboardStats;
     brandStats.value = dashboardBrandStats;
-    rows.value = reportPage.items.map((item: OrderRecord) => ({
-      id: item.id,
-      sku: String(item.product_snapshot?.sku ?? "-"),
-      category_name: String(item.product_snapshot?.category_name ?? "-"),
-      name: String(item.product_snapshot?.name ?? "-"),
-      brand_name: String(item.brand_name ?? item.product_snapshot?.brand_name ?? "-"),
-      sold_at: item.sold_at,
-      cost_price_at_sale: Number(item.cost_price_at_sale ?? 0),
-      sold_price: Number(item.sold_price ?? 0),
-      profit: Number(item.profit ?? 0),
-      sold_channel: String(item.sold_channel ?? "-"),
-    }));
+    rows.value = reportPage.items.map(toReportRow);
+    nextCursor.value = reportPage.nextCursor;
+    hasMore.value = reportPage.hasMore;
   } catch (error) {
+    if (requestId !== latestRequestId) return;
     console.error("โหลดรายงานไม่สำเร็จ", error);
-    appToast.error(error, "โหลดข้อมูลรายงานไม่สำเร็จ");
+    loadError.value = appToast.resolveErrorMessage(error, "โหลดข้อมูลรายงานไม่สำเร็จ");
   } finally {
-    loading.value = false;
+    if (requestId === latestRequestId) loading.value = false;
   }
 };
 
-const exportCsv = async () => {
-  if (!rows.value.length) {
-    appToast.error("ยังไม่มีข้อมูลให้ส่งออก");
-    return;
+const loadMore = async () => {
+  if (loadingMore.value || !hasMore.value || !nextCursor.value) return;
+  const requestId = latestRequestId;
+  loadingMore.value = true;
+  try {
+    const page = await getReportPage({ ...reportFilter.value, pageSize: TABLE_PAGE_SIZE, cursor: nextCursor.value });
+    if (requestId !== latestRequestId) return;
+    rows.value = [...rows.value, ...page.items.map(toReportRow)];
+    nextCursor.value = page.nextCursor;
+    hasMore.value = page.hasMore;
+  } catch (error) {
+    if (requestId !== latestRequestId) return;
+    console.error("โหลดรายการขายเพิ่มไม่สำเร็จ", error);
+    appToast.error(error, "โหลดรายการขายเพิ่มไม่สำเร็จ");
+  } finally {
+    loadingMore.value = false;
   }
+};
+
+// ดึงทุกหน้าให้ครบก่อนสร้างไฟล์ ถ้าหน้าใดพลาดจะ throw และไม่มีไฟล์ที่ข้อมูลขาดหลุดออกไป
+const fetchAllRows = async (filter: { fromMonth?: string; toMonth?: string }) => {
+  const all = new Map<string, ReportRow>();
+  let cursor: PageCursor = null;
+  while (true) {
+    const page = await getReportPage({ ...filter, pageSize: EXPORT_PAGE_SIZE, cursor });
+    page.items.forEach((item: OrderRecord) => all.set(item.id, toReportRow(item)));
+    if (!page.hasMore) break;
+    if (!page.nextCursor) throw new Error("ดึงข้อมูลไม่ครบทุกรายการ กรุณาลองใหม่");
+    cursor = page.nextCursor;
+  }
+  return [...all.values()].sort((a, b) => getSortableTime(b.sold_at) - getSortableTime(a.sold_at));
+};
+
+const exportCsv = async () => {
+  if (exporting.value) return;
+
+  // จำช่วงเวลา ณ ตอนกด เผื่อผู้ใช้เปลี่ยนตัวกรองระหว่างดึงข้อมูล
+  const filter = reportFilter.value;
+  const fileName = `report-${fromMonth.value || "all"}-${toMonth.value || fromMonth.value || "all"}.csv`;
 
   exporting.value = true;
   try {
+    const exportRows = await fetchAllRows(filter);
+    if (!exportRows.length) {
+      appToast.error("ยังไม่มีข้อมูลให้ส่งออก");
+      return;
+    }
+
     const header = ["เลขที่รายการ", "SKU", "หมวดหมู่", "สินค้า", "แบรนด์", "วันที่ขาย", "ราคาทุน", "ราคาขาย", "กำไรสุทธิ", "ช่องทางการขาย"];
-    const lines = rows.value.map((row) => [
+    const lines = exportRows.map((row) => [
       row.id,
       row.sku,
       row.category_name,
@@ -183,13 +226,13 @@ const exportCsv = async () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `report-${fromMonth.value || "all"}-${toMonth.value || fromMonth.value || "all"}.csv`;
+    link.download = fileName;
     link.click();
     URL.revokeObjectURL(url);
-    appToast.success("ส่งออกรายงานสำเร็จ");
+    appToast.success(`ส่งออกรายงานสำเร็จ ${exportRows.length.toLocaleString("th-TH")} รายการ`);
   } catch (error) {
     console.error("ส่งออกรายงานไม่สำเร็จ", error);
-    appToast.error(error, "ส่งออกรายงานไม่สำเร็จ");
+    appToast.error(`ส่งออกรายงานไม่สำเร็จ จึงยังไม่ได้สร้างไฟล์: ${appToast.resolveErrorMessage(error, "กรุณาลองใหม่")}`);
   } finally {
     exporting.value = false;
   }
@@ -213,7 +256,7 @@ onMounted(loadReport);
     <TopbarTeleport to="#rbc-topbar-actions">
       <v-btn
         variant="outlined"
-        color="grey-darken-1"
+        color="neutral"
         prepend-icon="mdi-close"
         :disabled="!fromMonth && !toMonth"
         @click="fromMonth = ''; toMonth = ''"
@@ -233,7 +276,7 @@ onMounted(loadReport);
     <div class="rbc-page-container tw:py-6">
 
       <!-- Date filter card -->
-      <div class="rbc-card tw:mb-5">
+      <div class="rbc-card mb-5">
         <div class="rbc-card__header">
           <div class="rbc-card__title">
             <v-icon size="16" color="primary">mdi-calendar-range</v-icon>
@@ -260,7 +303,7 @@ onMounted(loadReport);
               hide-details
               style="max-width: 200px;"
             />
-            <v-btn variant="outlined" color="grey-darken-1" size="small" rounded="lg" @click="fromMonth = ''; toMonth = ''">
+            <v-btn variant="outlined" color="neutral" size="small" rounded="lg" @click="fromMonth = ''; toMonth = ''">
               <v-icon start size="14">mdi-close</v-icon>
               ล้างช่วง
             </v-btn>
@@ -268,12 +311,22 @@ onMounted(loadReport);
         </div>
       </div>
 
+      <LoadError
+        v-if="loadError"
+        class="rbc-card"
+        title="โหลดรายงานไม่สำเร็จ"
+        :message="loadError"
+        :loading="loading"
+        @retry="loadReport()"
+      />
+
+      <template v-else>
       <!-- Stat cards -->
-      <v-row class="tw:mb-5">
+      <v-row class="mb-2">
         <v-col cols="12" sm="4">
-          <div class="rbc-stat-card" style="--color: #64748b">
+          <div class="rbc-stat-card" style="--color: var(--rbc-tone-neutral)">
             <div class="rbc-stat-card__icon">
-              <v-icon size="22" color="#64748b">mdi-wallet-outline</v-icon>
+              <v-icon size="22" color="var(--rbc-tone-neutral)">mdi-wallet-outline</v-icon>
             </div>
             <div class="rbc-stat-card__label">ต้นทุนทั้งหมด</div>
             <div class="rbc-stat-card__value">{{ formatNumber(stats?.total_cost_amount ?? 0) }}</div>
@@ -300,7 +353,7 @@ onMounted(loadReport);
       </v-row>
 
       <!-- Chart card -->
-      <div class="rbc-card tw:mb-5">
+      <div class="rbc-card mb-5">
         <div class="rbc-card__header">
           <div class="rbc-card__title">
             <v-icon size="16" color="primary">mdi-chart-bar</v-icon>
@@ -317,7 +370,9 @@ onMounted(loadReport);
         <div class="rbc-table-section__header">
           <div class="rbc-table-section__title">
             <span class="rbc-section-label">รายการขาย</span>
-            <span class="rbc-table-section__count">{{ rows.length }} รายการ</span>
+            <span class="rbc-table-section__count">
+              {{ rows.length.toLocaleString("th-TH") }}{{ hasMore && totalSalesCount > rows.length ? ` จาก ${totalSalesCount.toLocaleString("th-TH")}` : "" }} รายการ
+            </span>
           </div>
           <v-btn
             variant="outlined"
@@ -384,19 +439,36 @@ onMounted(loadReport);
             </template>
 
             <template #no-data>
-              <div class="tw:py-10 tw:text-center tw:text-sm tw:text-slate-400">
+              <div class="tw:py-10 tw:text-center tw:text-sm tw:text-slate-500">
                 ยังไม่มีข้อมูลรายงาน
               </div>
             </template>
           </v-data-table>
         </div>
+        <div v-if="hasMore" class="report-more" role="status">
+          <span>ตารางนี้ยังแสดงไม่ครบทุกรายการ ส่วนไฟล์ CSV จะมีครบทุกรายการของช่วงที่เลือก</span>
+          <v-btn variant="outlined" color="primary" size="small" rounded="lg" :loading="loadingMore" :disabled="loading" @click="loadMore()">
+            โหลดเพิ่ม
+          </v-btn>
+        </div>
       </div>
+      </template>
 
     </div>
   </div>
 </template>
 
 <style scoped>
+.report-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--rbc-text-secondary);
+}
+
 .report-text-cost {
   color: rgb(var(--v-theme-warning));
 }

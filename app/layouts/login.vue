@@ -1,5 +1,10 @@
+<script setup lang="ts">
+import ThemeToggle from "~/components/ThemeToggle.vue";
+</script>
+
 <template>
   <div class="login-shell">
+    <div class="login-shell__toggle"><ThemeToggle /></div>
     <div class="login-shell__content">
       <slot />
     </div>
@@ -13,7 +18,14 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(180deg, #f9efe3 0%, #f4c182 100%);
+  background: var(--rbc-login-bg);
+}
+
+.login-shell__toggle {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 1;
 }
 
 .login-shell__content {

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import * as echarts from "echarts";
+import { useThemeMode } from "~/composables/useThemeMode";
+import { CHART_THEME, chartTooltipStyle } from "~/utils/chartTheme";
 
 type BrandPoint = {
   label: string;
@@ -19,6 +21,7 @@ const props = withDefaults(
   }
 );
 
+const { mode } = useThemeMode();
 const chartEl = ref<HTMLElement | null>(null);
 let chart: echarts.ECharts | null = null;
 
@@ -27,12 +30,14 @@ const renderChart = () => {
 
   const labels = props.data.map((item) => item.label);
   const seriesValues = props.data.map((item) => props.metric === "amount" ? item.amount : item.qty);
-  const palette = ["#93b7f3", "#5fd7c9", "#0b0b0b", "#67aaf9", "#a784e8", "#65d98c", "#f5b45b", "#ff8d7a"];
+  const colors = CHART_THEME[mode.value];
+  const palette = colors.palette;
 
   chart.setOption({
     tooltip: {
       trigger: "axis",
-      axisPointer: { type: "shadow" },
+      axisPointer: { type: "shadow", shadowStyle: { color: colors.shadow } },
+      ...chartTooltipStyle(mode.value),
       formatter: (params: any) => {
         const point = props.data[params[0]?.dataIndex ?? 0];
         if (!point) return "";
@@ -48,21 +53,23 @@ const renderChart = () => {
       type: "category",
       data: labels,
       axisTick: { show: false },
-      axisLine: { lineStyle: { color: "#d7dce3" } },
+      axisLine: { lineStyle: { color: colors.axis } },
+      axisLabel: { color: colors.text },
     },
     yAxis: {
       type: "value",
-      splitLine: { lineStyle: { color: "#edf1f5" } },
+      splitLine: { lineStyle: { color: colors.split } },
       axisLine: { show: false },
       axisTick: { show: false },
       axisLabel: props.metric === "amount"
         ? {
+            color: colors.text,
             formatter: (value: number) => {
               if (value >= 1000) return `${Math.round(value / 1000)}K`;
               return String(value);
             },
           }
-        : undefined,
+        : { color: colors.text },
     },
     series: [
       {
@@ -88,7 +95,7 @@ onMounted(() => {
 });
 
 watch(
-  () => [props.data, props.metric],
+  () => [props.data, props.metric, mode.value],
   () => {
     renderChart();
   },

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue"
+import { computed, onBeforeUnmount, ref, useId, watch } from "vue"
 import { useField } from "vee-validate"
 import type { ImageConstraint } from "~/composables/useImageUpload"
 import { useImageUpload } from "~/composables/useImageUpload"
@@ -21,6 +21,8 @@ interface Props {
   sortable?: boolean
   removable?: boolean
   constraint?: ImageConstraint
+  /** ถูกเรียกก่อนแทนที่รูปเดิม คืนค่า false เพื่อยกเลิก */
+  confirmReplace?: () => Promise<boolean>
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -35,6 +37,7 @@ const props = withDefaults(defineProps<Props>(), {
   sortable: false,
   removable: false,
   constraint: undefined,
+  confirmReplace: undefined,
 })
 
 const emit = defineEmits<{
@@ -52,7 +55,8 @@ const selectedFiles = ref<File[]>([])
 const processedFiles = ref<File[]>([])
 const previews = ref<string[]>([])
 const existingPreviews = ref<string[]>([])
-const progress = ref<number[]>([])
+const fieldId = useId()
+const zoneEl = ref<HTMLElement | null>(null)
 const previewDialog = ref(false)
 const activePreviewIndex = ref(0)
 const dragIndex = ref<number | null>(null)
@@ -151,6 +155,12 @@ const isAspectRatioAllowed = (width: number, height: number) => {
   return Math.abs(ratio - props.aspectRatio) <= 0.03
 }
 
+function resetNativeInput() {
+  // ล้างค่า input เพื่อให้เลือกไฟล์เดิมซ้ำได้ เบราว์เซอร์จะไม่ยิง change ถ้าไฟล์ไม่เปลี่ยน
+  const input = zoneEl.value?.querySelector<HTMLInputElement>('input[type="file"]')
+  if (input) input.value = ""
+}
+
 async function handleFiles(files: File | File[] | FileList | null) {
   const fileArray = Array.isArray(files)
     ? files
@@ -160,25 +170,36 @@ async function handleFiles(files: File | File[] | FileList | null) {
         ? [files]
         : []
 
-  if (fileArray.length > props.maxFiles) {
-    appToast.error(`เลือกได้สูงสุด ${props.maxFiles} ไฟล์`)
-    return
-  }
+  if (!fileArray.length || processingCount.value > 0) return
 
-  revokePreviews()
-  previews.value = []
-  progress.value = []
-  selectedFiles.value = []
-  processedFiles.value = []
+  try {
+    if (fileArray.length > props.maxFiles) {
+      appToast.error(`เลือกได้สูงสุด ${props.maxFiles} ไฟล์`)
+      return
+    }
+
+    // ถามก่อนแตะข้อมูลเดิม ถ้าผู้ใช้ยกเลิก ทุกอย่างต้องอยู่เหมือนเดิม
+    if (props.confirmReplace && !(await props.confirmReplace())) return
+
+    await processFiles(fileArray)
+  } finally {
+    resetNativeInput()
+  }
+}
+
+async function processFiles(fileArray: File[]) {
   constraintWarning.value = undefined
   constraintError.value = undefined
 
-  if (props.constraint !== undefined && fileArray.length > 0) {
-    processingCount.value++
-  }
+  // เก็บผลไว้ก่อน แล้วค่อยแทนที่ของเดิมเมื่อประมวลผลสำเร็จ
+  const nextSelected: File[] = []
+  const nextProcessed: File[] = []
+  const nextPreviews: string[] = []
+
+  if (props.constraint) processingCount.value++
 
   try {
-    for (const [index, file] of fileArray.entries()) {
+    for (const file of fileArray) {
       // Skip size check when constraint is provided — processImage handles sizing
       if (!props.constraint && file.size > props.maxSize) {
         appToast.error(`${file.name} มีขนาดใหญ่เกินไป ระบบรองรับไม่เกิน ${formatBytes(props.maxSize)}`)
@@ -189,6 +210,7 @@ async function handleFiles(files: File | File[] | FileList | null) {
         // Process via constraint — resize, crop, convert
         const result = await processImage(file, props.constraint)
         if (!result.ok || !result.blob) {
+          nextPreviews.forEach((src) => URL.revokeObjectURL(src))
           constraintError.value = result.error ?? "ประมวลผลรูปภาพไม่สำเร็จ"
           setErrors(constraintError.value)
           return
@@ -196,50 +218,39 @@ async function handleFiles(files: File | File[] | FileList | null) {
         if (result.warning) {
           constraintWarning.value = result.warning
         }
-        selectedFiles.value.push(file)
-        processedFiles.value.push(createProcessedFile(file, result.blob))
-        const previewUrl = URL.createObjectURL(result.blob)
-        previews.value.push(previewUrl)
-        progress.value.push(0)
-      } else {
-        if (props.aspectRatio) {
-          try {
-            const { width, height } = await getImageDimensions(file)
-            if (!isAspectRatioAllowed(width, height)) {
-              const ratioLabel = props.aspectRatioLabel || props.aspectRatio.toFixed(2)
-              appToast.error(`${file.name} สัดส่วนภาพไม่ถูกต้อง กรุณาใช้สัดส่วน ${ratioLabel}`)
-              continue
-            }
-          } catch {
-            appToast.error(`${file.name} ไม่สามารถอ่านขนาดรูปได้ กรุณาเลือกไฟล์ภาพใหม่`)
+        nextSelected.push(file)
+        nextProcessed.push(createProcessedFile(file, result.blob))
+        nextPreviews.push(URL.createObjectURL(result.blob))
+        continue
+      }
+
+      if (props.aspectRatio) {
+        try {
+          const { width, height } = await getImageDimensions(file)
+          if (!isAspectRatioAllowed(width, height)) {
+            const ratioLabel = props.aspectRatioLabel || props.aspectRatio.toFixed(2)
+            appToast.error(`${file.name} สัดส่วนภาพไม่ถูกต้อง กรุณาใช้สัดส่วน ${ratioLabel}`)
             continue
           }
+        } catch {
+          appToast.error(`${file.name} ไม่สามารถอ่านขนาดรูปได้ กรุณาเลือกไฟล์ภาพใหม่`)
+          continue
         }
-        selectedFiles.value.push(file)
-        previews.value.push(URL.createObjectURL(file))
-        progress.value.push(0)
       }
-
-      simulateUpload(index)
+      nextSelected.push(file)
+      nextPreviews.push(URL.createObjectURL(file))
     }
 
+    if (!nextSelected.length) return
+
+    revokePreviews()
+    selectedFiles.value = nextSelected
+    processedFiles.value = nextProcessed
+    previews.value = nextPreviews
     emitSelectedFiles()
   } finally {
-    if (props.constraint !== undefined && fileArray.length > 0) {
-      processingCount.value--
-    }
+    if (props.constraint) processingCount.value--
   }
-}
-
-function simulateUpload(index:number) {
-  const interval = setInterval(() => {
-    if (progress.value[index] !== undefined) {
-      progress.value[index] += 10
-      if (progress.value[index] >= 100) {
-        clearInterval(interval)
-      }
-    }
-  }, 200)
 }
 
 function onDrop(e: DragEvent) {
@@ -268,60 +279,31 @@ function onPreviewDragStart(index: number) {
   dragIndex.value = index
 }
 
-function onPreviewDrop(index: number, e: DragEvent) {
-  e.preventDefault()
-  if (!props.sortable || dragIndex.value === null || dragIndex.value === index) {
-    dragIndex.value = null
+function moveItem<T>(items: T[], from: number, to: number): T[] {
+  const next = [...items]
+  next.splice(to, 0, ...next.splice(from, 1))
+  return next
+}
+
+function movePreview(from: number, to: number) {
+  if (!props.sortable || from === to || to < 0 || to >= displayItems.value.length) return
+
+  if (previews.value.length) {
+    selectedFiles.value = moveItem(selectedFiles.value, from, to)
+    processedFiles.value = moveItem(processedFiles.value, from, to)
+    previews.value = moveItem(previews.value, from, to)
+    emitSelectedFiles()
     return
   }
 
-  const fromIndex = dragIndex.value
+  existingPreviews.value = moveItem(existingPreviews.value, from, to)
+  emit("reorder-previews", [...existingPreviews.value])
+}
 
-  if (previews.value.length) {
-    const nextFiles = [...selectedFiles.value]
-    const nextProcessedFiles = [...processedFiles.value]
-    const nextPreviews = [...previews.value]
-    const nextProgress = [...progress.value]
-    const [movedFile] = nextFiles.splice(fromIndex, 1)
-    const [movedProcessedFile] = nextProcessedFiles.splice(fromIndex, 1)
-    const [movedPreview] = nextPreviews.splice(fromIndex, 1)
-    const [movedProgress] = nextProgress.splice(fromIndex, 1)
-
-    if (
-      !movedFile ||
-      movedPreview === undefined ||
-      movedProgress === undefined ||
-      (props.constraint && !movedProcessedFile)
-    ) {
-      dragIndex.value = null
-      return
-    }
-
-    nextFiles.splice(index, 0, movedFile)
-    if (movedProcessedFile) {
-      nextProcessedFiles.splice(index, 0, movedProcessedFile)
-    }
-    nextPreviews.splice(index, 0, movedPreview)
-    nextProgress.splice(index, 0, movedProgress)
-
-    selectedFiles.value = nextFiles
-    processedFiles.value = nextProcessedFiles
-    previews.value = nextPreviews
-    progress.value = nextProgress
-    emitSelectedFiles()
-  } else {
-    const nextExisting = [...existingPreviews.value]
-    const [movedPreview] = nextExisting.splice(fromIndex, 1)
-    if (movedPreview === undefined) {
-      dragIndex.value = null
-      return
-    }
-    nextExisting.splice(index, 0, movedPreview)
-    existingPreviews.value = nextExisting
-    emit("reorder-previews", nextExisting)
-  }
-
+function onPreviewDrop(index: number) {
+  const from = dragIndex.value
   dragIndex.value = null
+  if (from !== null) movePreview(from, index)
 }
 
 function removePreview(index: number) {
@@ -331,7 +313,6 @@ function removePreview(index: number) {
     if (processedFiles.value.length > index) {
       processedFiles.value.splice(index, 1)
     }
-    progress.value.splice(index, 1)
     if (removedPreview) URL.revokeObjectURL(removedPreview)
     emitSelectedFiles()
     return
@@ -348,9 +329,10 @@ onBeforeUnmount(() => {
 
 <template>
 <div class="rbc-form-field">
-  <label v-if="label" class="rbc-form-field__label">{{ label }}</label>
+  <label v-if="label" :for="fieldId" class="rbc-form-field__label">{{ label }}</label>
 
   <div
+    ref="zoneEl"
     class="rbc-upload-zone"
     :class="{ 'rbc-upload-zone--error': errorMessage }"
     @drop="onDrop"
@@ -361,13 +343,14 @@ onBeforeUnmount(() => {
 
     <!-- Custom visible zone content -->
     <div class="rbc-upload-zone__body">
-      <v-icon size="32" color="#ea580c">mdi-camera</v-icon>
+      <v-icon size="32" color="var(--rbc-accent-text)">mdi-camera</v-icon>
       <div class="rbc-upload-zone__cta">คลิกเลือก หรือลากรูปมาวาง</div>
       <div class="rbc-upload-zone__hint">{{ hint || `PNG, JPG · สูงสุด ${formatBytes(maxSize)} ต่อไฟล์` }}</div>
     </div>
 
     <!-- Invisible file input covering the entire zone for click-to-browse -->
     <v-file-input
+      :id="fieldId"
       class="rbc-upload-zone__input"
       :accept="accept"
       :multiple="multiple"
@@ -402,11 +385,12 @@ onBeforeUnmount(() => {
       :key="`${item.source}-${item.src}-${i}`"
       class="preview-item"
       @dragover.prevent.stop
-      @drop.prevent.stop="onPreviewDrop(i, $event)"
+      @drop.prevent.stop="onPreviewDrop(i)"
     >
       <button
         type="button"
         class="preview-button"
+        :aria-label="`ดูรูปที่ ${i + 1}`"
         :style="{ aspectRatio: String(previewAspectRatio), height: 'auto' }"
         @click="openPreview(i)"
       >
@@ -416,30 +400,54 @@ onBeforeUnmount(() => {
           class="preview-image"
           :style="{ aspectRatio: String(previewAspectRatio), height: 'auto' }"
           :src="item.src"
+          alt=""
+          @dragend="dragIndex = null"
         />
       </button>
       <button
         v-if="removable"
         type="button"
         class="remove-overlay-btn"
+        :aria-label="`ลบรูปที่ ${i + 1}`"
         @click.stop="removePreview(i)"
       >
         <v-icon size="14" color="white">mdi-close</v-icon>
       </button>
+      <div v-if="sortable && displayItems.length > 1" class="preview-move">
+        <button
+          type="button"
+          :disabled="i === 0"
+          :aria-label="`เลื่อนรูปที่ ${i + 1} ไปก่อนหน้า`"
+          title="เลื่อนไปก่อนหน้า"
+          @click="movePreview(i, i - 1)"
+        >
+          <v-icon size="18">mdi-chevron-left</v-icon>
+        </button>
+        <span>{{ i === 0 ? "ปก" : i + 1 }}</span>
+        <button
+          type="button"
+          :disabled="i === displayItems.length - 1"
+          :aria-label="`เลื่อนรูปที่ ${i + 1} ไปถัดไป`"
+          title="เลื่อนไปถัดไป"
+          @click="movePreview(i, i + 1)"
+        >
+          <v-icon size="18">mdi-chevron-right</v-icon>
+        </button>
+      </div>
     </div>
   </div>
 
   <!-- Field error message -->
-  <div v-if="errorMessage" class="rbc-upload-zone__error-msg">{{ errorMessage }}</div>
+  <div v-if="errorMessage" class="rbc-upload-zone__error-msg" role="alert">{{ errorMessage }}</div>
 
   <v-dialog v-model="previewDialog" max-width="960">
     <v-card rounded="xl">
       <div class="tw:flex tw:items-center tw:justify-between tw:px-6 tw:py-4 tw:border-b tw:border-slate-100">
         <div class="tw:text-[15px] tw:font-semibold tw:text-slate-800">ดูรูปภาพ</div>
-        <v-btn icon variant="text" @click="closePreview"><v-icon>mdi-close</v-icon></v-btn>
+        <v-btn icon variant="text" aria-label="ปิด" @click="closePreview"><v-icon>mdi-close</v-icon></v-btn>
       </div>
-      <div class="tw:flex tw:justify-center tw:items-center tw:p-4 tw:bg-slate-900" style="min-height: 360px;">
-        <img v-if="activePreviewItem" :src="activePreviewItem.src" class="dialog-image">
+      <div class="tw:flex tw:justify-center tw:items-center tw:p-4" style="min-height: 360px; background: var(--rbc-image-stage)">
+        <img v-if="activePreviewItem" :src="activePreviewItem.src" class="dialog-image" alt="รูปภาพที่เลือก">
       </div>
     </v-card>
   </v-dialog>
@@ -450,9 +458,9 @@ onBeforeUnmount(() => {
 
 .rbc-upload-zone {
   position: relative;
-  border: 2px dashed var(--rbc-orange-200);
+  border: 2px dashed var(--rbc-accent-border);
   border-radius: 12px;
-  background: var(--rbc-orange-50);
+  background: var(--rbc-accent-bg);
   padding: 28px 20px;
   text-align: center;
   cursor: pointer;
@@ -460,8 +468,8 @@ onBeforeUnmount(() => {
 }
 
 .rbc-upload-zone--error {
-  border-color: var(--rbc-red-600);
-  background: #fef2f2;
+  border-color: var(--rbc-danger-strong);
+  background: var(--rbc-danger-bg-soft);
   box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.10);
 }
 
@@ -476,12 +484,12 @@ onBeforeUnmount(() => {
 .rbc-upload-zone__cta {
   font-size: 14px;
   font-weight: 700;
-  color: var(--rbc-orange-600);
+  color: var(--rbc-accent-text);
 }
 
 .rbc-upload-zone__hint {
   font-size: 12px;
-  color: var(--rbc-slate-400);
+  color: var(--rbc-text-muted);
 }
 
 /* Invisible v-file-input overlay — captures clicks anywhere on the zone */
@@ -503,7 +511,7 @@ onBeforeUnmount(() => {
 
 .rbc-upload-zone__error-msg {
   font-size: 12px;
-  color: var(--rbc-red-600);
+  color: var(--rbc-danger-strong);
   margin-top: 4px;
 }
 
@@ -538,12 +546,48 @@ onBeforeUnmount(() => {
   background: rgba(220, 38, 38, 0.85);
 }
 
+.preview-move {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 84px;
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--rbc-text-secondary);
+}
+
+.preview-move button {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--rbc-border);
+  border-radius: 8px;
+  background: var(--rbc-surface);
+  color: inherit;
+  cursor: pointer;
+}
+
+.preview-move button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.preview-move button:focus-visible,
+.preview-button:focus-visible,
+.remove-overlay-btn:focus-visible {
+  outline: 2px solid var(--rbc-orange-500);
+  outline-offset: 2px;
+}
+
 .processing-state {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-top: 8px;
-  color: #555;
+  color: var(--rbc-text-secondary);
 }
 
 .processing-label {
@@ -556,7 +600,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   margin-top: 6px;
   font-size: 12px;
-  color: #e65100;
+  color: var(--rbc-warning-text);
 }
 
 .constraint-error {
@@ -565,7 +609,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   margin-top: 6px;
   font-size: 12px;
-  color: #c62828;
+  color: var(--rbc-danger-strong);
 }
 
 .preview-button {

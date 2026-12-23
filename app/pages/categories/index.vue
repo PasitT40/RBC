@@ -2,6 +2,9 @@
 import { format } from "date-fns";
 import { useForm } from "vee-validate";
 import * as yup from "yup";
+import ConfirmDialog from "~/components/ConfirmDialog.vue";
+import LoadError from "~/components/LoadError.vue";
+import SeoPanel from "~/components/form/SeoPanel.vue";
 
 type DialogMode = "category" | "subcategory" | null;
 type CategoryLikeItem = Record<string, any>;
@@ -22,23 +25,25 @@ const {
   isCategoryNameDuplicate, isSubcategoryNameDuplicate,
   getCategories, getSubcategories,
 } = useCategoriesFirestore();
+const { countProductsInCategory, countProductsInBrand } = useProductsFirestore();
 const appToast = useAppToast();
 
 const itemCategory = ref<CategoryLikeItem[]>([]);
 const itemSubCategory = ref<CategoryLikeItem[]>([]);
 const loading = ref(false);
+const loadError = ref("");
+const saving = ref(false);
+const seoPanelOpen = ref(false);
 const categorySearch = ref("");
 const brandSearch = ref("");
 const errorMessage = ref<string | null>(null);
 const dialogMode = ref<DialogMode>(null);
-const deleteCategoryId = ref<string | null>(null);
-const deleteSubcategoryId = ref<string | null>(null);
 const editCategoryItem = ref<CategoryLikeItem | null>(null);
 const editSubcategoryItem = ref<CategoryLikeItem | null>(null);
 
 const headers = [
   { title: "ชื่อ", key: "name", align: "center" as const },
-  { title: "Slug", key: "slug", align: "center" as const },
+  { title: "ลิงก์หน้าเว็บ", key: "slug", align: "center" as const },
   { title: "ลำดับ", key: "order", align: "center" as const },
   { title: "รูปภาพ", key: "image_url", align: "center" as const },
   { title: "อัปเดตล่าสุด", key: "updated_at", align: "center" as const },
@@ -48,7 +53,7 @@ const headers = [
 
 const subcategoryHeaders = [
   { title: "ชื่อ", key: "name", align: "center" as const },
-  { title: "Slug", key: "slug", align: "center" as const },
+  { title: "ลิงก์หน้าเว็บ", key: "slug", align: "center" as const },
   { title: "หมวดหมู่", key: "category_name", align: "center" as const },
   { title: "ลำดับในหมวดหมู่", key: "category_brand_order", align: "center" as const },
   { title: "รูปภาพ", key: "image_url", align: "center" as const },
@@ -88,24 +93,8 @@ const subcategoryDialog = computed({
   },
 });
 
-const showCategoryDeleteDialog = computed({
-  get: () => Boolean(deleteCategoryId.value),
-  set: (value) => {
-    if (!value) deleteCategoryId.value = null;
-  },
-});
-
-const showSubcategoryDeleteDialog = computed({
-  get: () => Boolean(deleteSubcategoryId.value),
-  set: (value) => {
-    if (!value) deleteSubcategoryId.value = null;
-  },
-});
-
 const isCategoryEditMode = computed(() => editCategoryItem.value !== null);
 const isSubcategoryEditMode = computed(() => editSubcategoryItem.value !== null);
-const bannerImageHint = "แนะนำภาพแนวนอนประมาณ 1600x900 พิกเซล ระบบจะบีบอัดเป็น WebP อัตโนมัติ";
-
 const formatDate = (date: unknown) => {
   if (!date) return "";
 
@@ -181,7 +170,7 @@ const schema = computed(() => {
   });
 });
 
-const { handleSubmit, setValues, resetForm } = useForm<CategoryFormValues>({
+const { handleSubmit, resetForm } = useForm<CategoryFormValues>({
   validationSchema: schema,
 });
 
@@ -189,6 +178,10 @@ const loadPageData = async () => {
   loading.value = true;
   try {
     [itemCategory.value, itemSubCategory.value] = await Promise.all([getCategories(), getSubcategories()]);
+    loadError.value = "";
+  } catch (error) {
+    console.error("โหลดหมวดหมู่และแบรนด์ไม่สำเร็จ", error);
+    loadError.value = appToast.resolveErrorMessage(error, "โหลดหมวดหมู่และแบรนด์ไม่สำเร็จ");
   } finally {
     loading.value = false;
   }
@@ -197,6 +190,7 @@ const loadPageData = async () => {
 const resetDialogForm = (values: CategoryFormValues) => {
   errorMessage.value = null;
   resetForm({ values });
+  seoPanelOpen.value = Boolean(values.seo_title || values.seo_description || values.seo_image);
 };
 
 const closeCategoryDialog = () => {
@@ -317,6 +311,7 @@ const submitSubcategory = async (values: CategoryFormValues, trimmedName: string
     await updateSubcategory(editSubcategoryItem.value.id, {
       name: trimmedName,
       category_id: values.category_id,
+      previous_category_id: editSubcategoryItem.value.category_id || undefined,
       seo_title: values.seo_title?.trim() || "",
       seo_description: values.seo_description?.trim() || "",
       seo_image: values.seo_image?.trim() || null,
@@ -349,6 +344,8 @@ const submitSubcategory = async (values: CategoryFormValues, trimmedName: string
 };
 
 const submit = handleSubmit(async (values) => {
+  if (saving.value) return;
+  saving.value = true;
   try {
     errorMessage.value = null;
     const trimmedName = values.name?.trim() || "";
@@ -367,66 +364,122 @@ const submit = handleSubmit(async (values) => {
     console.error("เกิดข้อผิดพลาด:", error);
     errorMessage.value = appToast.resolveErrorMessage(error, "เกิดข้อผิดพลาด กรุณาลองใหม่");
     appToast.error(errorMessage.value);
+  } finally {
+    saving.value = false;
   }
+}, ({ errors }) => {
+  // ช่อง SEO อยู่ในแผงที่พับไว้ ถ้าไม่เปิดให้ ผู้ใช้จะไม่เห็นว่าผิดตรงไหน
+  if (errors.seo_image) seoPanelOpen.value = true;
 });
 
-const confirmCategoryDelete = (id: string) => {
-  deleteCategoryId.value = id;
-};
+type UsageKind = "category" | "brand";
+type UsageAction = "delete" | "deactivate";
+type UsagePrompt = { kind: UsageKind; action: UsageAction; item: CategoryLikeItem };
 
-const confirmSubcategoryDelete = (id: string) => {
-  deleteSubcategoryId.value = id;
-};
+const usagePrompt = ref<UsagePrompt | null>(null);
+const usageDialogOpen = ref(false);
+const usageSubmitting = ref(false);
+const usageText = ref("");
+let usageRequestId = 0;
 
-const handleDelete = async (
-  id: string,
-  action: (value: string) => Promise<void>,
-  successMessage: string,
-  errorToastMessage: string,
-  onFinally: () => void
-) => {
+const usageKindLabel = (kind: UsageKind) => (kind === "category" ? "หมวดหมู่" : "แบรนด์");
+
+const usageCopy = computed(() => {
+  const prompt = usagePrompt.value;
+  if (!prompt) return { title: "", effect: "", confirmLabel: "", icon: "" };
+  const kindLabel = usageKindLabel(prompt.kind);
+  return prompt.action === "delete"
+    ? {
+        title: `ลบ${kindLabel} "${prompt.item.name || "-"}"?`,
+        effect: `การลบ${kindLabel}จะลบรูปภาพทั้งหมดที่เกี่ยวข้องด้วย และไม่สามารถกู้คืนได้`,
+        confirmLabel: "ยืนยันลบ",
+        icon: "mdi-trash-can-outline",
+      }
+    : {
+        title: `ปิดใช้งาน${kindLabel} "${prompt.item.name || "-"}"?`,
+        effect: `จะเลือก${kindLabel}นี้ในหน้าสินค้าไม่ได้จนกว่าจะเปิดใช้งานอีกครั้ง`,
+        confirmLabel: "ปิดใช้งาน",
+        icon: "mdi-eye-off-outline",
+      };
+});
+
+// จำนวนสินค้าเป็นแค่คำเตือน นับไม่ได้ก็ยังทำรายการต่อได้
+const openUsagePrompt = async (prompt: UsagePrompt) => {
+  const requestId = ++usageRequestId;
+  const kindLabel = usageKindLabel(prompt.kind);
+  usagePrompt.value = prompt;
+  usageText.value = "กำลังตรวจสอบจำนวนสินค้าที่ใช้อยู่...";
+  usageDialogOpen.value = true;
+
+  let nextText: string;
   try {
-    await action(id);
+    const count = prompt.kind === "category"
+      ? await countProductsInCategory(prompt.item.id)
+      : await countProductsInBrand(prompt.item.id);
+    // ปิดหมวดหมู่ไม่ได้ปิดการจับคู่กับแบรนด์ สินค้าเดิมจึงยังเปิดแสดงได้ แต่บันทึกหน้าแก้ไขไม่ได้
+    const consequence = prompt.kind === "category" && prompt.action === "deactivate"
+      ? `สินค้าเหล่านี้ยังแสดงบนหน้าเว็บตามเดิม แต่ต้องเลือก${kindLabel}ใหม่ถ้าจะแก้ไข`
+      : `สินค้าจะไม่ถูกลบ แต่ต้องเลือก${kindLabel}ใหม่ก่อนแก้ไขหรือเปิดแสดงบนหน้าเว็บอีกครั้ง`;
+    nextText = count > 0
+      ? `มีสินค้า ${count.toLocaleString("th-TH")} รายการใช้${kindLabel}นี้อยู่ ${consequence}`
+      : `ไม่มีสินค้าที่ใช้${kindLabel}นี้`;
+  } catch (error) {
+    console.error("นับสินค้าที่ใช้อยู่ไม่สำเร็จ", error);
+    nextText = `ตรวจสอบไม่ได้ว่ามีสินค้าใช้${kindLabel}นี้อยู่กี่รายการ`;
+  }
+  if (requestId === usageRequestId) usageText.value = nextText;
+};
+
+const confirmCategoryDelete = (item: CategoryLikeItem) => openUsagePrompt({ kind: "category", action: "delete", item });
+const confirmSubcategoryDelete = (item: CategoryLikeItem) => openUsagePrompt({ kind: "brand", action: "delete", item });
+
+const closeUsagePrompt = () => {
+  usageRequestId += 1;
+  usageDialogOpen.value = false;
+  // สวิตช์ถูกเลื่อนไปแล้วตอนกด ต้องเลื่อนกลับเมื่อผู้ใช้ไม่ยืนยัน
+  if (usagePrompt.value?.action === "deactivate") usagePrompt.value.item.is_active = true;
+};
+
+const handleDelete = async (kind: UsageKind, id: string) => {
+  const kindLabel = usageKindLabel(kind);
+  try {
+    await (kind === "category" ? deleteCategory(id) : deleteSubcategory(id));
+    appToast.success(`ลบ${kindLabel}สำเร็จ`);
     await loadPageData();
-    appToast.success(successMessage);
   } catch (error) {
     console.error("ลบไม่สำเร็จ:", error);
-    appToast.error(error, errorToastMessage);
-  } finally {
-    onFinally();
+    appToast.error(error, `ลบ${kindLabel}ไม่สำเร็จ`);
   }
 };
 
-const handleDeleteCategory = async () => {
-  if (!deleteCategoryId.value) return;
+const runUsageAction = async () => {
+  const prompt = usagePrompt.value;
+  if (!prompt || usageSubmitting.value) return;
 
-  await handleDelete(
-    deleteCategoryId.value,
-    deleteCategory,
-    "ลบหมวดหมู่สำเร็จ",
-    "ลบหมวดหมู่ไม่สำเร็จ",
-    () => {
-      deleteCategoryId.value = null;
-    }
-  );
+  usageSubmitting.value = true;
+  try {
+    if (prompt.action === "delete") await handleDelete(prompt.kind, prompt.item.id);
+    else if (prompt.kind === "category") await saveCategoryActive(prompt.item, false);
+    else await saveSubcategoryActive(prompt.item, false);
+  } finally {
+    usageRequestId += 1;
+    usageSubmitting.value = false;
+    usageDialogOpen.value = false;
+  }
 };
 
-const handleDeleteSubcategory = async () => {
-  if (!deleteSubcategoryId.value) return;
-
-  await handleDelete(
-    deleteSubcategoryId.value,
-    deleteSubcategory,
-    "ลบแบรนด์สำเร็จ",
-    "ลบแบรนด์ไม่สำเร็จ",
-    () => {
-      deleteSubcategoryId.value = null;
-    }
-  );
+const toggleActive = (kind: UsageKind, item: CategoryLikeItem, nextValue: boolean) => {
+  if (!nextValue) {
+    item.is_active = false;
+    openUsagePrompt({ kind, action: "deactivate", item });
+    return;
+  }
+  if (kind === "category") saveCategoryActive(item, true);
+  else saveSubcategoryActive(item, true);
 };
 
-const toggleCategoryActive = async (item: CategoryLikeItem, nextValue: boolean) => {
-  const previousValue = item.is_active;
+const saveCategoryActive = async (item: CategoryLikeItem, nextValue: boolean) => {
+  const previousValue = !nextValue;
   item.is_active = nextValue;
 
   try {
@@ -440,8 +493,8 @@ const toggleCategoryActive = async (item: CategoryLikeItem, nextValue: boolean) 
   }
 };
 
-const toggleSubcategoryActive = async (item: CategoryLikeItem, nextValue: boolean) => {
-  const previousValue = item.is_active;
+const saveSubcategoryActive = async (item: CategoryLikeItem, nextValue: boolean) => {
+  const previousValue = !nextValue;
   item.is_active = nextValue;
 
   try {
@@ -480,32 +533,37 @@ onMounted(loadPageData);
       :icon="isCategoryEditMode ? 'mdi-pencil' : 'mdi-tag-plus-outline'"
     >
       <template #default>
-        <v-form>
-          <form-vee-text-field name="name" label="ชื่อหมวดหมู่" />
-          <p class="tw:mb-4 tw:text-xs tw:text-slate-400">
-            ระบบจะสร้าง Slug จากชื่อให้อัตโนมัติ และถ้าไม่ได้กรอก SEO ระบบจะใช้ชื่อและรูปภาพหลักแทน
-          </p>
-          <form-vee-text-field name="order" label="ลำดับการแสดงผล" type="number" min="1" />
-          <div class="rbc-section-label mb-2 mt-1">SEO</div>
-          <form-vee-text-field name="seo_title" label="ชื่อ SEO" />
-          <form-vee-text-area name="seo_description" label="คำอธิบาย SEO" rows="3" auto-grow />
-          <form-vee-text-field name="seo_image" label="ลิงก์รูป SEO" />
-          <div class="rbc-section-label mb-2 mt-1">รูปภาพ</div>
+        <v-form class="category-form">
+          <form-vee-text-field
+            name="name"
+            label="ชื่อหมวดหมู่ *"
+            hint="ระบบจะสร้างลิงก์หน้าเว็บจากชื่อให้อัตโนมัติ"
+            persistent-hint
+          />
+          <form-vee-text-field
+            name="order"
+            label="ลำดับการแสดงผล"
+            type="number"
+            min="1"
+            :hint="isCategoryEditMode ? 'เลขน้อยแสดงก่อน รายการอื่นจะเลื่อนลำดับให้อัตโนมัติ' : 'เลขน้อยแสดงก่อน เว้นว่างได้ ระบบจะต่อท้ายให้'"
+            persistent-hint
+          />
           <form-vee-file-input
             name="image"
-            label="รูปภาพหมวดหมู่"
+            :label="isCategoryEditMode ? 'รูปภาพหมวดหมู่' : 'รูปภาพหมวดหมู่ *'"
             :max-size="8000000"
             :constraint="{ width: 1200, height: 1200, maxSizeKB: 300, label: '1200 x 1200 px' }"
             :preview-url="isCategoryEditMode ? editCategoryItem?.image_url : undefined"
           />
+          <SeoPanel v-model:open="seoPanelOpen" subtitle="ไม่ต้องกรอกก็ได้ ระบบจะใช้ชื่อและรูปหมวดหมู่ให้อัตโนมัติ" />
         </v-form>
         <div v-if="errorMessage" class="tw:mt-3 tw:rounded-xl tw:border-l-4 tw:border-red-400 tw:bg-red-50 tw:px-4 tw:py-3 tw:text-sm tw:text-red-700">
           {{ errorMessage }}
         </div>
       </template>
       <template #actions>
-        <v-btn variant="outlined" color="grey-darken-1" rounded="lg" @click="closeCategoryDialog">ยกเลิก</v-btn>
-        <v-btn class="rbc-btn-primary" @click="submit()">
+        <v-btn variant="outlined" color="neutral" rounded="lg" :disabled="saving" @click="closeCategoryDialog">ยกเลิก</v-btn>
+        <v-btn class="rbc-btn-primary" :loading="saving" @click="submit()">
           <v-icon start size="16">mdi-content-save-outline</v-icon>
           บันทึก
         </v-btn>
@@ -519,46 +577,55 @@ onMounted(loadPageData);
       :icon="isSubcategoryEditMode ? 'mdi-pencil' : 'mdi-store'"
     >
       <template #default>
-        <v-form>
-          <form-vee-text-field name="name" label="ชื่อแบรนด์" />
+        <v-form class="category-form">
+          <form-vee-text-field name="name" label="ชื่อแบรนด์ *" />
           <form-vee-select
             name="category_id"
-            label="หมวดหมู่"
+            label="หมวดหมู่ *"
             item-title="title"
             item-value="value"
             :items="categoryOptions"
           />
-          <form-vee-text-field name="category_brand_order" label="ลำดับในหมวดหมู่" type="number" min="1" />
-          <p class="tw:mb-4 tw:text-xs tw:text-slate-400">
-            รายการแบรนด์ในหน้าสินค้าจะเรียงตาม <code class="tw:rounded tw:bg-slate-100 tw:px-1">category_brands.order</code>
-          </p>
-          <div class="rbc-section-label mb-2 mt-1">SEO</div>
-          <form-vee-text-field name="seo_title" label="ชื่อ SEO" />
-          <form-vee-text-area name="seo_description" label="คำอธิบาย SEO" rows="3" auto-grow />
-          <form-vee-text-field name="seo_image" label="ลิงก์รูป SEO" />
-          <div class="rbc-section-label mb-2 mt-1">รูปภาพ</div>
+          <form-vee-text-field
+            name="category_brand_order"
+            label="ลำดับในหมวดหมู่"
+            type="number"
+            min="1"
+            :hint="isSubcategoryEditMode ? 'เลขน้อยแสดงก่อนในรายการแบรนด์ของหมวดหมู่นี้' : 'เลขน้อยแสดงก่อนในรายการแบรนด์ของหมวดหมู่นี้ เว้นว่างได้ ระบบจะต่อท้ายให้'"
+            persistent-hint
+          />
           <form-vee-file-input
             name="image"
-            label="รูปภาพแบรนด์"
+            :label="isSubcategoryEditMode ? 'รูปภาพแบรนด์' : 'รูปภาพแบรนด์ *'"
             :max-size="8000000"
             :constraint="{ width: 1200, height: 1200, maxSizeKB: 300, label: '1200 x 1200 px' }"
             :preview-url="isSubcategoryEditMode ? editSubcategoryItem?.image_url : undefined"
           />
+          <SeoPanel v-model:open="seoPanelOpen" subtitle="ยังไม่ถูกใช้บนหน้าเว็บในตอนนี้ เก็บไว้สำหรับอนาคต" />
         </v-form>
         <div v-if="errorMessage" class="tw:mt-3 tw:rounded-xl tw:border-l-4 tw:border-red-400 tw:bg-red-50 tw:px-4 tw:py-3 tw:text-sm tw:text-red-700">
           {{ errorMessage }}
         </div>
       </template>
       <template #actions>
-        <v-btn variant="outlined" color="grey-darken-1" rounded="lg" @click="closeSubcategoryDialog">ยกเลิก</v-btn>
-        <v-btn class="rbc-btn-primary" @click="submit()">
+        <v-btn variant="outlined" color="neutral" rounded="lg" :disabled="saving" @click="closeSubcategoryDialog">ยกเลิก</v-btn>
+        <v-btn class="rbc-btn-primary" :loading="saving" @click="submit()">
           <v-icon start size="16">mdi-content-save-outline</v-icon>
           บันทึก
         </v-btn>
       </template>
     </ModalCategory>
 
-    <div class="tw:flex tw:flex-col tw:gap-8 tw:mt-2">
+    <LoadError
+      v-if="loadError"
+      class="rbc-card"
+      title="โหลดหมวดหมู่และแบรนด์ไม่สำเร็จ"
+      :message="loadError"
+      :loading="loading"
+      @retry="loadPageData()"
+    />
+
+    <div v-else class="tw:flex tw:flex-col tw:gap-8 tw:mt-2">
 
       <!-- หมวดหมู่ section -->
       <div class="rbc-table-section">
@@ -574,6 +641,7 @@ onMounted(loadPageData);
             density="compact"
             prepend-inner-icon="mdi-magnify"
             placeholder="ค้นหาหมวดหมู่..."
+            aria-label="ค้นหาหมวดหมู่"
             hide-details
             clearable
             class="rbc-search"
@@ -627,14 +695,15 @@ onMounted(loadPageData);
             <template #item.is_active="{ item }">
               <div class="tw:flex tw:items-center tw:gap-2">
                 <form-vee-switch
-                  v-model="item.is_active"
+                  :model-value="Boolean(item.is_active)"
+                  :aria-label="`เปิดใช้งานหมวดหมู่ ${item.name || ''}`"
                   color="primary"
                   density="compact"
                   hide-details
                   inset
-                  @update:model-value="toggleCategoryActive(item, $event)"
+                  @update:model-value="toggleActive('category', item, Boolean($event))"
                 />
-                <span :class="['tw:text-xs tw:font-semibold', item.is_active ? 'tw:text-emerald-600' : 'tw:text-slate-400']">
+                <span :class="['tw:text-xs tw:font-semibold', item.is_active ? 'tw:text-emerald-600' : 'tw:text-slate-500']">
                   {{ item.is_active ? "เปิด" : "ปิด" }}
                 </span>
               </div>
@@ -642,10 +711,10 @@ onMounted(loadPageData);
 
             <template #item.Action="{ item }">
               <div class="rbc-table-actions">
-                <v-btn icon variant="text" size="small" color="primary" @click="toggleCategoryEdit(item)">
+                <v-btn icon variant="text" size="small" color="primary" title="แก้ไข" :aria-label="`แก้ไขหมวดหมู่ ${item.name || ''}`" @click="toggleCategoryEdit(item)">
                   <v-icon size="16">mdi-pencil</v-icon>
                 </v-btn>
-                <v-btn icon variant="text" size="small" color="error" @click="confirmCategoryDelete(item.id)">
+                <v-btn icon variant="text" size="small" color="error" title="ลบ" :aria-label="`ลบหมวดหมู่ ${item.name || ''}`" @click="confirmCategoryDelete(item)">
                   <v-icon size="16">mdi-delete</v-icon>
                 </v-btn>
               </div>
@@ -668,6 +737,7 @@ onMounted(loadPageData);
             density="compact"
             prepend-inner-icon="mdi-magnify"
             placeholder="ค้นหาแบรนด์..."
+            aria-label="ค้นหาแบรนด์"
             hide-details
             clearable
             class="rbc-search"
@@ -725,14 +795,15 @@ onMounted(loadPageData);
             <template #item.is_active="{ item }">
               <div class="tw:flex tw:items-center tw:gap-2">
                 <form-vee-switch
-                  v-model="item.is_active"
+                  :model-value="Boolean(item.is_active)"
+                  :aria-label="`เปิดใช้งานแบรนด์ ${item.name || ''}`"
                   color="primary"
                   density="compact"
                   hide-details
                   inset
-                  @update:model-value="toggleSubcategoryActive(item, $event)"
+                  @update:model-value="toggleActive('brand', item, Boolean($event))"
                 />
-                <span :class="['tw:text-xs tw:font-semibold', item.is_active ? 'tw:text-emerald-600' : 'tw:text-slate-400']">
+                <span :class="['tw:text-xs tw:font-semibold', item.is_active ? 'tw:text-emerald-600' : 'tw:text-slate-500']">
                   {{ item.is_active ? "เปิด" : "ปิด" }}
                 </span>
               </div>
@@ -740,10 +811,10 @@ onMounted(loadPageData);
 
             <template #item.Action="{ item }">
               <div class="rbc-table-actions">
-                <v-btn icon variant="text" size="small" color="primary" @click="toggleSubcategoryEdit(item)">
+                <v-btn icon variant="text" size="small" color="primary" title="แก้ไข" :aria-label="`แก้ไขแบรนด์ ${item.name || ''}`" @click="toggleSubcategoryEdit(item)">
                   <v-icon size="16">mdi-pencil</v-icon>
                 </v-btn>
-                <v-btn icon variant="text" size="small" color="error" @click="confirmSubcategoryDelete(item.id)">
+                <v-btn icon variant="text" size="small" color="error" title="ลบ" :aria-label="`ลบแบรนด์ ${item.name || ''}`" @click="confirmSubcategoryDelete(item)">
                   <v-icon size="16">mdi-delete</v-icon>
                 </v-btn>
               </div>
@@ -756,44 +827,26 @@ onMounted(loadPageData);
 
   </div>
 
-  <!-- Delete Confirm Dialogs -->
-  <v-dialog v-model="showCategoryDeleteDialog" max-width="380" persistent>
-    <div class="rbc-danger-dialog">
-      <div class="rbc-danger-dialog__icon-wrap">
-        <v-icon color="#dc2626" size="28">mdi-trash-can-outline</v-icon>
-      </div>
-      <div class="rbc-danger-dialog__title">ลบหมวดหมู่?</div>
-      <div class="rbc-danger-dialog__text">
-        การลบหมวดหมู่จะลบรูปภาพทั้งหมดที่เกี่ยวข้องด้วย<br>และไม่สามารถกู้คืนได้
-      </div>
-      <div class="rbc-danger-dialog__actions">
-        <v-btn variant="outlined" color="slate" rounded="lg" @click="deleteCategoryId = null">ยกเลิก</v-btn>
-        <v-btn color="error" variant="flat" rounded="lg" @click="handleDeleteCategory()">
-          <v-icon start size="16">mdi-delete</v-icon>
-          ยืนยันลบ
-        </v-btn>
-      </div>
-    </div>
-  </v-dialog>
-
-  <v-dialog v-model="showSubcategoryDeleteDialog" max-width="380" persistent>
-    <div class="rbc-danger-dialog">
-      <div class="rbc-danger-dialog__icon-wrap">
-        <v-icon color="#dc2626" size="28">mdi-trash-can-outline</v-icon>
-      </div>
-      <div class="rbc-danger-dialog__title">ลบแบรนด์?</div>
-      <div class="rbc-danger-dialog__text">
-        การลบแบรนด์จะลบรูปภาพทั้งหมดที่เกี่ยวข้องด้วย<br>และไม่สามารถกู้คืนได้
-      </div>
-      <div class="rbc-danger-dialog__actions">
-        <v-btn variant="outlined" color="slate" rounded="lg" @click="deleteSubcategoryId = null">ยกเลิก</v-btn>
-        <v-btn color="error" variant="flat" rounded="lg" @click="handleDeleteSubcategory()">
-          <v-icon start size="16">mdi-delete</v-icon>
-          ยืนยันลบ
-        </v-btn>
-      </div>
-    </div>
-  </v-dialog>
+  <ConfirmDialog
+    :model-value="usageDialogOpen"
+    :title="usageCopy.title"
+    :confirm-label="usageCopy.confirmLabel"
+    :icon="usageCopy.icon"
+    :loading="usageSubmitting"
+    @confirm="runUsageAction()"
+    @cancel="closeUsagePrompt()"
+  >
+    <div role="status"><strong>{{ usageText }}</strong></div>
+    <div>{{ usageCopy.effect }}</div>
+  </ConfirmDialog>
 
   </div>
 </template>
+
+<style scoped>
+.category-form {
+  display: grid;
+  gap: 16px;
+  padding-bottom: 12px;
+}
+</style>

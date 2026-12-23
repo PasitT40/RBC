@@ -38,7 +38,7 @@ function close() {
           </div>
           <span class="rbc-modal__title">{{ title }}</span>
         </div>
-        <button class="rbc-modal__close" @click="close">
+        <button type="button" class="rbc-modal__close" aria-label="ปิด" @click="close">
           <v-icon size="20">mdi-close</v-icon>
         </button>
       </div>
