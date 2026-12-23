@@ -140,7 +140,7 @@ export async function searchProductsRoute(db: Firestore, req: Request): Promise<
 
   const terms = getProductSearchTerms(q);
   if (!terms.length) throw badRequest("q must include searchable text");
-  const limit = parsePositiveInt(getQueryParam(req, "limit"), "limit", 10, 20);
+  const limit = parsePositiveInt(getQueryParam(req, "limit"), "limit", 10, 60);
 
   const docs = await findMatchingProducts(db, q, terms, limit);
   const context = await buildProductRouteContext(db, docs);

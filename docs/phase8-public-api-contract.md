@@ -256,7 +256,7 @@ Returns active public-visible product cards matching a search query.
   - optional
   - integer
   - default: `10`
-  - max: `20`
+  - max: `60`; a larger value is reduced to it. Versions before this release reduce it to `20`.
 
 ### Semantics
 
@@ -271,6 +271,7 @@ Returns active public-visible product cards matching a search query.
 - If a query has Thai vowel or tone marks and the page is not full, the API also reads products by the older keywords, which dropped those marks. This finds products whose `search_keywords` have not been rebuilt. Only when nothing matches exactly are differences in these marks ignored.
 - Reserved and sold products are not returned.
 - The response is not paginated; clients should use `limit` for autocomplete-style result counts.
+- There are no category, brand, price or condition parameters. The storefront filters the results itself, so it asks for `60`.
 
 ### Success response example
 
@@ -848,24 +849,37 @@ Do not leak Firestore internals or stack traces in production responses.
 
 ## Rollout
 
-`firebase.json` lists the development and production databases together, and the API deploy includes production, so treat every deploy step below as a production change.
+Every step below changes production. Deploy commands exist per environment: names ending in `:dev` reach only development and names ending in `:prod` reach only production. The old names `deploy:firestore`, `deploy:indexes` and `deploy:public-api` stop with a message.
 
-1. Deploy the Firestore indexes: `yarn deploy:indexes`.
-2. Wait until every index shows as enabled in the Firebase console, for both databases. A query whose index is still building fails.
-3. Deploy only the backoffice hosting: `yarn deploy:hosting:prod`. Newly saved products then get the new search fields. Do not use `yarn deploy:backoffice:prod` or `yarn deploy:backoffice:dev` here, because both also deploy the API and the Firestore configuration.
-4. Preview the search backfill: `node scripts/backfill-product-search.cjs --dry-run`. The script uses the development database unless `APP_ENV=production` is set. Check the database id and the number of updates in its output.
-5. Run the backfill without `--dry-run`, first on development, then on production.
-6. Deploy the API: `yarn deploy:public-api`.
-7. Check `/api/health`, a product list with a second page, a Thai search, a multi-word search, and one sold product's detail page.
+Do not use `yarn deploy:backoffice:prod` for this release. It deploys everything at once, which skips the index wait and the backfill.
 
-Keep this order for Thai search:
+1. `yarn deploy:firestore:prod` (rules and indexes). Wait until every index shows as enabled in the Firebase console. A query whose index is still building fails.
+2. `yarn deploy:hosting:prod` (backoffice only), so newly saved products get the new keywords.
+3. `APP_ENV=production yarn data:backfill-product-search --allow-production`. This is a dry run. Check the database id and the number of updates, then run it again with `--execute`. It writes a backup under `.data/backups`, which `--restore <file>` can put back (also a dry run until `--execute` is added).
+4. `yarn deploy:public-api:prod`. Check `/api/health`, a product list with a second page, a Thai search, a multi-word search, one sold product's detail page, and `/api/search?q=<common brand>&limit=60`.
+5. Deploy the RBC-Store storefront.
 
-- New keywords include words inside a Thai phrase, so step 5 must run with the script version that builds them. Until a product is rebuilt, the new API still finds it by its older keywords.
-- Between steps 3 and 6, the previous API reads the rebuilt keywords with its older search and can miss some words inside Thai phrases. Keep that gap short.
-- Finding both kinds of product costs extra reads. When a Thai query with vowel or tone marks does not fill the page, one uncached search can make up to 10 more count queries and read up to 400 more product documents. Results are cached for 10 seconds.
+The backfill comes before the API because the new search cannot find a product that has no `search_keywords`.
+
+### Which search production runs now is unverified
+
+Check it before step 3, because it decides whether the backfill is visible to customers before step 4:
+
+- **The version on `main` (689fbd8):** search is a case-sensitive match on the start of the product name and never reads `search_keywords`. The backfill cannot affect it.
+- **An earlier keyword search:** RBC-Store commit 4ebb331 (30 May 2026) says the live search already ignored letter case and matched several fields, which `main` does not do. That search reads `search_keywords`, so between steps 3 and 4 it can miss some words inside Thai phrases, such as `ฟิล์ม` in `กล้องฟิล์ม`. Run step 4 straight after step 3.
+
+To tell them apart, search the live site for a brand in lower case that starts a product name in upper case, for example `canon`. No results for a brand that is in stock points to `main`.
+
+### After the release
+
+- Until a product is rebuilt, the new API still finds it by its older keywords. When a Thai query with vowel or tone marks does not fill the page, this costs up to 10 more count queries and 400 more product reads for one uncached search. Results are cached for 10 seconds. With `limit=60` a page is full less often, so this happens more than with `20`.
 - This extra lookup can be removed in a later release, once the backfill is confirmed complete on production.
 
-To roll back the API, redeploy the previous version. Cursors issued by the newer version still work there, except those issued at a product with a text `condition`, which return `400`; reloading the list fixes that.
+### Rollback
+
+- The storefront and the API can be rolled back separately, in either order. An older API reduces `limit=60` to `20`, which gives the storefront its earlier search results.
+- To roll back the API, redeploy the previous version. Cursors issued by the newer version still work there, except those issued at a product with a text `condition`, which return `400`; reloading the list fixes that.
+- If the previous API turns out to be the earlier keyword search, also restore the keywords from the step 3 backup with `--restore <file>`, or some Thai searches will miss products.
 
 ## Non-goals for Phase 8
 

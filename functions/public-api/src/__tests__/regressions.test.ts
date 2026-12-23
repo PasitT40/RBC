@@ -188,6 +188,13 @@ describe("Thai search", () => {
     expect(await reads("กล้อง", "10")).toBeGreaterThan(1);
   });
 
+  it("returns up to 60 products, and no more", async () => {
+    const products = numbered(70, () => product({ name: "Canon EOS" }));
+    expect((await search(products, "canon", "20")).ids).toHaveLength(20);
+    expect((await search(products, "canon", "60")).ids).toHaveLength(60);
+    expect((await search(products, "canon", "61")).ids).toHaveLength(60);
+  });
+
   it("ignores a different tone mark only when nothing matches exactly", async () => {
     const box = product({ name: "กล่อง" });
     expect((await search({ box }, "กล้อง")).ids).toEqual(["box"]);
