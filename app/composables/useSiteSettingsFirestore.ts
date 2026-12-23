@@ -91,6 +91,7 @@ export function useSiteSettingsFirestore() {
     const current = await getSiteSettings();
 
     const uploadedUrls: string[] = [];
+    let removedUrls: string[] = [];
 
     try {
       const nextBanners = [];
@@ -128,6 +129,18 @@ export function useSiteSettingsFirestore() {
         });
       }
 
+      const previousUrls = [
+        ...current.banners.map((item) => item.image_url),
+        ...current.credits.map((item) => item.image_url),
+      ].filter(Boolean);
+      const nextUrls = [
+        ...nextBanners.map((item) => item.image_url),
+        ...nextCredits.map((item) => item.image_url),
+      ];
+      removedUrls = [...new Set(previousUrls.filter((url) => !nextUrls.includes(url)))];
+
+      // Must stay the last step of this block: once it succeeds the uploads are live,
+      // and the catch below would delete them.
       await setDoc(
         settingsRef,
         {
@@ -138,25 +151,16 @@ export function useSiteSettingsFirestore() {
         },
         { merge: true }
       );
-
-      const previousUrls = [
-        ...current.banners.map((item) => item.image_url),
-        ...current.credits.map((item) => item.image_url),
-      ].filter(Boolean);
-      const nextUrls = [
-        ...nextBanners.map((item) => item.image_url),
-        ...nextCredits.map((item) => item.image_url),
-      ];
-      const removedUrls = [...new Set(previousUrls.filter((url) => !nextUrls.includes(url)))];
-      await cleanupUploadedUrls(removedUrls);
     } catch (error) {
       await cleanupUploadedUrls(uploadedUrls);
       throw error;
     }
+
+    await cleanupUploadedUrls(removedUrls);
   };
 
   return {
-    getSiteSettings: () => track(() => getSiteSettings(), "กำลังโหลดการตั้งค่าหน้าเว็บ..."),
+    getSiteSettings: () => track(() => getSiteSettings(), "กำลังโหลดการตั้งค่าหน้าเว็บ...", { blocking: false }),
     updateSiteSettings: (payload: UpdateSiteSettingsInput) =>
       track(() => updateSiteSettings(payload), "กำลังบันทึกการตั้งค่าหน้าเว็บ..."),
   };

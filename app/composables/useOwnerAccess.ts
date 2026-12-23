@@ -1,5 +1,8 @@
 import { doc, getDoc } from "firebase/firestore";
 
+export const OWNER_CHECK_FAILED_MESSAGE =
+  "ตรวจสอบสิทธิ์การเข้าใช้งานไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ต แล้วโหลดหน้านี้ใหม่อีกครั้ง";
+
 export function useOwnerAccess() {
   const { $db } = useNuxtApp() as { $db: any };
   const { user } = useAuthSession();

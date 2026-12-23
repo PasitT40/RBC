@@ -23,7 +23,8 @@ This spec is aligned to the current backoffice flows and is intended to be safe 
 - Soft-deleted products are represented by `is_deleted = true`
 - `DELETED` may be used as a derived UI display state, but is not required to be stored in `products.status`
 - `show = false` means hidden from the frontend
-- `is_sellable = true` means the product is allowed to enter a sale transaction
+- `is_sellable = true` means the product is ready for sale to anyone; it is `true` only for `ACTIVE` products that are not deleted
+- a `RESERVED` product has `is_sellable = false` and can still be sold: the sale transaction accepts it because of its status. For any other status `is_sellable = false` blocks the sale
 
 ## Collections
 
@@ -165,6 +166,7 @@ Semantics:
 - `cover_image` should point to the primary image used in listings
 - `images[]` stores the ordered detail images currently attached to the product
 - normal product image management should be achievable from the backoffice by ordering `images[]`; the first image becomes `cover_image`
+- `condition` is a number from 0 to 5 in steps of 0.5; older documents may hold text such as `GOOD`, which the backoffice still reads (`scripts/backfill-product-condition.cjs` converts them)
 - SEO fields are optional but recommended for production public pages
 - if `seo_image` is absent, public pages may fall back to `cover_image`
 - if `show = true`, the referenced `category_brands/{categoryId__brandId}` mapping must exist and remain active
@@ -323,7 +325,7 @@ Required effects:
 
 ### updateProduct
 Type:
-- Normal write or batch
+- Transaction (image uploads and the slug check happen before it)
 
 Steps:
 1. load current product
@@ -337,12 +339,13 @@ Steps:
 
 Required effects:
 - must not change dashboard counters unless lifecycle fields actually change
+- changing `cost_price` on a sold product also updates `orders.cost_price_at_sale`, `orders.profit` and the cost/profit totals, only while the order is `CONFIRMED`; the old values and the brand are taken from the order
 - image storage cleanup should happen after successful document write
 - if new image uploads happen before the document write, failed writes must clean up those uploads
 
 ### toggleShow
 Type:
-- Batch
+- Transaction (re-reads `show`, so a repeated request does not count twice)
 
 Steps:
 1. update `product.show`
@@ -387,7 +390,7 @@ Steps:
 
 ### deleteProduct
 Type:
-- Batch
+- Transaction (re-reads `is_deleted`, so a repeated request does not count twice)
 
 Behavior:
 - soft delete only
@@ -408,6 +411,24 @@ Steps:
 Note:
 - UI may render this state as `DELETED`
 
+### restoreProduct
+Type:
+- Transaction (the slug check happens before it, because the web SDK cannot query inside a transaction)
+
+Steps:
+1. verify product exists and is soft-deleted
+2. keep `slug` if no live product uses it, otherwise derive a free one from the SKU
+3. set:
+   - `is_deleted = false`
+   - `deleted_at = null`
+   - `show = false`
+   - `is_sellable = (status == ACTIVE)`
+   - `search_text` and `search_keywords[]` rebuilt
+4. update dashboard counters:
+   - `total_products ++`
+   - the counter of the product's status `++`
+   - `visible_products` unchanged, because the product comes back hidden
+
 ### confirmSale
 Type:
 - Transaction only
@@ -416,7 +437,7 @@ Steps:
 1. read product
 2. ensure product exists
 3. ensure product is not deleted
-4. ensure product is sellable
+4. ensure product is sellable: `RESERVED`, or `ACTIVE` with `is_sellable` not `false`
 5. ensure product is not already sold
 6. check `stats_ledger`
 7. create order

@@ -19,6 +19,16 @@ export function useAuthFirebase() {
   const deniedMessage = "บัญชีนี้ไม่มีสิทธิ์เข้าใช้งานระบบหลังบ้าน";
   const homePath = "/";
 
+  // A failed check is not a refusal: the caller stays signed in and can try again.
+  const checkOwnerAccess = async (uid: string) => {
+    try {
+      return await ensureOwnerAccess(uid);
+    } catch (err) {
+      console.error("Owner access check failed", err);
+      throw new Error(OWNER_CHECK_FAILED_MESSAGE);
+    }
+  };
+
   const signInWithGoogle = async () => {
     loading.value = true;
     error.value = "";
@@ -28,7 +38,7 @@ export function useAuthFirebase() {
 
       try {
         const credential = await signInWithPopup($auth, provider);
-        const isOwner = await ensureOwnerAccess(credential.user.uid);
+        const isOwner = await checkOwnerAccess(credential.user.uid);
         if (!isOwner) {
           await signOut($auth);
           clearOwnerAccess();
@@ -63,7 +73,7 @@ export function useAuthFirebase() {
     error.value = "";
     try {
       const credential = await signInWithEmailAndPassword($auth, email, pass);
-      const isOwner = await ensureOwnerAccess(credential.user.uid);
+      const isOwner = await checkOwnerAccess(credential.user.uid);
       if (!isOwner) {
         await signOut($auth);
         clearOwnerAccess();
@@ -91,22 +101,22 @@ export function useAuthFirebase() {
   const checkRedirectResult = async () => {
     if (!ready.value) await waitUntilReady();
 
-    if (user.value) {
-      const isOwner = await ensureOwnerAccess(user.value.uid);
-      if (!isOwner) {
-        await signOut($auth);
-        clearOwnerAccess();
-        error.value = deniedMessage;
+    try {
+      if (user.value) {
+        const isOwner = await checkOwnerAccess(user.value.uid);
+        if (!isOwner) {
+          await signOut($auth);
+          clearOwnerAccess();
+          error.value = deniedMessage;
+          return;
+        }
+        await navigateTo(homePath);
         return;
       }
-      await navigateTo(homePath);
-      return;
-    }
 
-    try {
       await getRedirectResult($auth);
       if ($auth.currentUser) {
-        const isOwner = await ensureOwnerAccess($auth.currentUser.uid);
+        const isOwner = await checkOwnerAccess($auth.currentUser.uid);
         if (!isOwner) {
           await signOut($auth);
           clearOwnerAccess();

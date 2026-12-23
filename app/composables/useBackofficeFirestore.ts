@@ -6,7 +6,7 @@ import { useSiteSettingsFirestore } from "./useSiteSettingsFirestore";
 
 export function useBackofficeFirestore() {
   const { getCategoriesPage, getSubcategoriesPage, getCategories, getBrandsByCategory } = useCategoriesFirestore();
-  const { getProductsPage, getProducts, getProductById, createProduct, updateProduct, deleteProduct, toggleShow, setReserved, setActive } = useProductsFirestore();
+  const { getProductsPage, getProducts, getProductById, createProduct, updateProduct, deleteProduct, restoreProduct, countProductsInCategory, countProductsInBrand, toggleShow, setReserved, setActive } = useProductsFirestore();
   const { getReportPage, confirmSale, undoSale } = useOrdersFirestore();
   const { getDashboardStats, getDashboardBrandStats } = useDashboardFirestore();
   const { getSiteSettings, updateSiteSettings } = useSiteSettingsFirestore();
@@ -25,6 +25,9 @@ export function useBackofficeFirestore() {
     createProduct,
     updateProduct,
     deleteProduct,
+    restoreProduct,
+    countProductsInCategory,
+    countProductsInBrand,
     toggleShow,
     setReserved,
     setActive,

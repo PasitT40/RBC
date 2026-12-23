@@ -1,5 +1,5 @@
-import { collection, doc, getDoc, getDocs, increment, limit, orderBy, query, runTransaction, serverTimestamp, startAfter, where, writeBatch, type QueryConstraint } from "firebase/firestore";
-import type { PageCursor, PageResult, ProductInput, ProductRecord, ProductsPageInput, ProductStatus } from "./firestore/types";
+import { collection, doc, getCountFromServer, getDoc, getDocs, increment, limit, orderBy, query, runTransaction, serverTimestamp, startAfter, where, writeBatch, type QueryConstraint, type Transaction } from "firebase/firestore";
+import type { OrderRecord, PageCursor, PageResult, ProductInput, ProductRecord, ProductsPageInput, ProductStatus } from "./firestore/types";
 import { IMAGE_UPLOAD_PROFILES, deleteStorageUrls, uploadImageAsWebP } from "./firestore/media";
 import {
   assertActivatableProduct,
@@ -29,6 +29,22 @@ export function useProductsFirestore() {
     return uploadedUrls.filter((url): url is string => Boolean(url));
   };
 
+  // Uploads the cover and gallery files, recording every stored URL in
+  // `uploadedUrls` before validating, so the caller can remove them on any failure.
+  const uploadProductFiles = async (payload: ProductInput, folderPath: string, uploadedUrls: string[]) => {
+    const uploadedCoverImage = payload.cover_file ? await uploadImage(payload.cover_file, folderPath) : null;
+    if (uploadedCoverImage) uploadedUrls.push(uploadedCoverImage);
+    if (payload.cover_file && !uploadedCoverImage) {
+      throw new Error("รูปปกอัปโหลดไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
+    }
+
+    const uploadedImages = await uploadImages(payload.image_files, folderPath);
+    uploadedUrls.push(...uploadedImages);
+    assertExpectedUploads(payload.image_files, uploadedImages, "รูปสินค้า");
+
+    return { uploadedCoverImage, uploadedImages };
+  };
+
   const cleanupUploadedUrls = async (urls: string[]) => {
     if (!urls.length) return;
     await deleteStorageUrls($storage, urls);
@@ -42,35 +58,55 @@ export function useProductsFirestore() {
     throw new Error(`${label}อัปโหลดไม่สำเร็จ กรุณาลองใหม่อีกครั้ง`);
   };
 
-  const commitWithUploadRollback = async (commit: () => Promise<void>, uploadedUrls: string[]) => {
+  // Runs everything from the first upload to the final write. `uploadedUrls` is filled
+  // by the task, so a failure at any step removes what was already stored.
+  const withUploadRollback = async <T>(task: (uploadedUrls: string[]) => Promise<T>): Promise<T> => {
+    const uploadedUrls: string[] = [];
     try {
-      await commit();
+      return await task(uploadedUrls);
     } catch (error) {
       await cleanupUploadedUrls(uploadedUrls);
       throw error;
     }
   };
 
-  const assertUniqueProductSlug = async (slug: string, excludeId?: string) => {
-    const trimmedSlug = slug.trim();
-    if (!trimmedSlug) throw new Error("Product slug is required");
-
-    const snap = await getDocs(query(collection($db, "products"), where("slug", "==", trimmedSlug)));
-    const hasDuplicate = snap.docs.some((docSnap) => {
+  const isSlugTaken = async (slug: string, excludeId?: string) => {
+    const snap = await getDocs(query(collection($db, "products"), where("slug", "==", slug)));
+    return snap.docs.some((docSnap) => {
       if (docSnap.id === excludeId) return false;
       const product = { id: docSnap.id, ...docSnap.data() } as ProductRecord;
       return !isSoftDeletedProduct(product);
     });
-    if (hasDuplicate) throw new Error("Product slug already exists");
   };
 
-  const assertCategoryBrandMappingExists = async (categoryId: string, brandId: string) => {
+  const assertUniqueProductSlug = async (slug: string, excludeId?: string) => {
+    const trimmedSlug = slug.trim();
+    if (!trimmedSlug) throw new Error("Product slug is required");
+    if (await isSlugTaken(trimmedSlug, excludeId)) throw new Error("Product slug already exists");
+  };
+
+  // Keeps the product's own slug when it is free, otherwise derives one from the SKU.
+  const findFreeSlugForRestore = async (product: ProductRecord) => {
+    const ownSlug = String(product.slug ?? "").trim();
+    if (ownSlug && !(await isSlugTaken(ownSlug, product.id))) return ownSlug;
+
+    // Products from before the SKU rollout may have no SKU; the document id is unique too.
+    const base = normalizeProductSlug(`${ownSlug || product.name} ${product.sku || product.id}`);
+    for (let attempt = 1; attempt <= 20; attempt += 1) {
+      const candidate = attempt === 1 ? base : `${base}-${attempt}`;
+      if (!(await isSlugTaken(candidate, product.id))) return candidate;
+    }
+    throw new Error("สร้างลิงก์สินค้าที่ไม่ซ้ำไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
+  };
+
+  // Pass `tx` to check the mapping as part of a transaction's reads.
+  const assertCategoryBrandMappingExists = async (categoryId: string, brandId: string, tx?: Transaction) => {
     if (!categoryId?.trim() || !brandId?.trim()) {
       throw new Error("Product category-brand mapping is required");
     }
 
     const mappingRef = doc($db, "category_brands", `${categoryId}__${brandId}`);
-    const mappingSnap = await getDoc(mappingRef);
+    const mappingSnap = tx ? await tx.get(mappingRef) : await getDoc(mappingRef);
     if (!mappingSnap.exists()) {
       throw new Error("Product category-brand mapping not found");
     }
@@ -171,84 +207,80 @@ export function useProductsFirestore() {
       await assertCategoryBrandMappingExists(payload.category_id, payload.brand_id);
     }
 
-    const uploadedCoverImage = payload.cover_file ? await uploadImage(payload.cover_file, folderPath) : null;
-    const uploadedImages = await uploadImages(payload.image_files, folderPath);
-    if (payload.cover_file && !uploadedCoverImage) {
-      throw new Error("รูปปกอัปโหลดไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
-    }
-    assertExpectedUploads(payload.image_files, uploadedImages, "รูปสินค้า");
-    const uploadedUrls = [uploadedCoverImage, ...uploadedImages].filter((url): url is string => Boolean(url));
-    const images = sanitizeProductImageUrls([...(payload.images ?? []), ...uploadedImages]);
-    const coverImage = String(uploadedImages[0] ?? payload.cover_image ?? uploadedCoverImage ?? images[0] ?? "").trim();
-    const { sku, sku_seq } = await allocateNextProductSku($db);
-    assertPublicReadyProduct({
-      ...payload,
-      slug,
-      status,
-      show,
-      images,
-      cover_image: coverImage,
-    });
-    const searchableProduct = {
-      ...payload,
-      sku,
-      slug,
-      category_name: payload.category_name,
-      brand_name: payload.brand_name,
-    };
+    return withUploadRollback(async (uploadedUrls) => {
+      const { uploadedCoverImage, uploadedImages } = await uploadProductFiles(payload, folderPath, uploadedUrls);
+      const images = sanitizeProductImageUrls([...(payload.images ?? []), ...uploadedImages]);
+      const coverImage = String(uploadedImages[0] ?? payload.cover_image ?? uploadedCoverImage ?? images[0] ?? "").trim();
+      const { sku, sku_seq } = await allocateNextProductSku($db);
+      assertPublicReadyProduct({
+        ...payload,
+        slug,
+        status,
+        show,
+        images,
+        cover_image: coverImage,
+      });
+      const searchableProduct = {
+        ...payload,
+        sku,
+        slug,
+        category_name: payload.category_name,
+        brand_name: payload.brand_name,
+      };
 
-    batch.set(pRef, {
-      sku,
-      sku_seq,
-      name: payload.name,
-      slug,
-      category_id: payload.category_id,
-      category_name: payload.category_name,
-      brand_id: payload.brand_id,
-      brand_name: payload.brand_name,
-      seo_title: payload.seo_title ?? "",
-      seo_description: payload.seo_description ?? "",
-      seo_image: payload.seo_image ?? "",
-      tiktok_url: payload.tiktok_url ?? "",
-      cost_price: payload.cost_price,
-      sell_price: payload.sell_price,
-      condition: normalizeProductCondition(payload.condition),
-      shutter: typeof payload.shutter === "string" ? payload.shutter.trim() || null : null,
-      defect_detail: payload.defect_detail ?? "",
-      free_gift_detail: payload.free_gift_detail ?? "",
-      cover_image: coverImage,
-      images,
-      status,
-      show,
-      is_sellable: status === "ACTIVE",
-      last_status_before_sold: null,
-      sold_at: null,
-      sold_price: null,
-      sold_channel: null,
-      sold_ref: null,
-      search_text: buildProductSearchText(searchableProduct),
-      search_keywords: buildProductSearchKeywords(searchableProduct),
-      is_deleted: false,
-      deleted_at: null,
-      created_at: serverTimestamp(),
-      updated_at: serverTimestamp(),
-    });
-
-    batch.set(
-      globalRef($db),
-      {
-        total_products: increment(1),
-        active_products: increment(status === "ACTIVE" ? 1 : 0),
-        reserved_products: increment(status === "RESERVED" ? 1 : 0),
-        sold_products: increment(status === "SOLD" ? 1 : 0),
-        visible_products: increment(show ? 1 : 0),
+      batch.set(pRef, {
+        sku,
+        sku_seq,
+        name: payload.name,
+        slug,
+        category_id: payload.category_id,
+        category_name: payload.category_name,
+        brand_id: payload.brand_id,
+        brand_name: payload.brand_name,
+        seo_title: payload.seo_title ?? "",
+        seo_description: payload.seo_description ?? "",
+        seo_image: payload.seo_image ?? "",
+        tiktok_url: payload.tiktok_url ?? "",
+        cost_price: payload.cost_price,
+        sell_price: payload.sell_price,
+        condition: normalizeProductCondition(payload.condition),
+        shutter: typeof payload.shutter === "string" ? payload.shutter.trim() || null : null,
+        defect_detail: payload.defect_detail ?? "",
+        free_gift_detail: payload.free_gift_detail ?? "",
+        cover_image: coverImage,
+        images,
+        status,
+        show,
+        is_sellable: status === "ACTIVE",
+        last_status_before_sold: null,
+        sold_at: null,
+        sold_price: null,
+        sold_channel: null,
+        sold_ref: null,
+        search_text: buildProductSearchText(searchableProduct),
+        search_keywords: buildProductSearchKeywords(searchableProduct),
+        is_deleted: false,
+        deleted_at: null,
+        created_at: serverTimestamp(),
         updated_at: serverTimestamp(),
-      },
-      { merge: true }
-    );
+      });
 
-    await commitWithUploadRollback(() => batch.commit(), uploadedUrls);
-    return { id: pRef.id, sku };
+      batch.set(
+        globalRef($db),
+        {
+          total_products: increment(1),
+          active_products: increment(status === "ACTIVE" ? 1 : 0),
+          reserved_products: increment(status === "RESERVED" ? 1 : 0),
+          sold_products: increment(status === "SOLD" ? 1 : 0),
+          visible_products: increment(show ? 1 : 0),
+          updated_at: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      await batch.commit();
+      return { id: pRef.id, sku };
+    });
   };
 
   const updateProduct = async (payload: ProductInput) => {
@@ -257,182 +289,255 @@ export function useProductsFirestore() {
     await assertUniqueProductSlug(slug, payload.id);
 
     const pRef = doc($db, "products", payload.id);
-    const snap = await getDoc(pRef);
-    if (!snap.exists()) throw new Error("Product not found");
+    const readCurrent = (snap: { id: string; exists: () => boolean; data: () => any }) => {
+      if (!snap.exists()) throw new Error("Product not found");
+      const current = { id: snap.id, ...snap.data() } as ProductRecord;
+      if (isSoftDeletedProduct(current)) throw new Error("Product not found");
+      return current;
+    };
 
-    const current = { id: snap.id, ...snap.data() } as ProductRecord;
-    if (isSoftDeletedProduct(current)) throw new Error("Product not found");
-    if (current.show) {
+    // Fail before uploading anything if the product cannot be saved.
+    const initial = readCurrent(await getDoc(pRef));
+    if (initial.show) {
       await assertCategoryBrandMappingExists(payload.category_id, payload.brand_id);
     }
 
-    const folderPath = `products/${pRef.id}`;
-    const hasExplicitImages = payload.images !== undefined || payload.image_files !== undefined;
-    const uploadedCoverImage = payload.cover_file ? await uploadImage(payload.cover_file, folderPath) : null;
-    const uploadedImages = await uploadImages(payload.image_files, folderPath);
-    if (payload.cover_file && !uploadedCoverImage) {
-      throw new Error("รูปปกอัปโหลดไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
-    }
-    assertExpectedUploads(payload.image_files, uploadedImages, "รูปสินค้า");
-    const uploadedUrls = [uploadedCoverImage, ...uploadedImages].filter((url): url is string => Boolean(url));
-    const images = hasExplicitImages
-      ? sanitizeProductImageUrls([...(payload.images ?? []), ...uploadedImages])
-      : sanitizeProductImageUrls(Array.isArray(current.images) ? current.images : []);
-    const coverImage = String(uploadedImages[0]
-      ?? payload.cover_image
-      ?? uploadedCoverImage
-      ?? images[0]
-      ?? (hasExplicitImages ? "" : current.cover_image ?? "")).trim();
-    const previousImages = Array.isArray(current.images) ? current.images : [];
-    const previousCoverImage = typeof current.cover_image === "string" ? current.cover_image : "";
-    const nextImageUrlSet = new Set([coverImage, ...images].filter(Boolean));
-    const removedUrls = [...new Set([...previousImages, previousCoverImage].filter((url) => url && !nextImageUrlSet.has(url)))];
-    assertPublicReadyProduct({
-      ...current,
-      ...payload,
-      slug,
-      show: current.show,
-      images,
-      cover_image: coverImage,
-    });
+    const removedUrls = await withUploadRollback(async (uploadedUrls) => {
+      const { uploadedCoverImage, uploadedImages } = await uploadProductFiles(payload, `products/${pRef.id}`, uploadedUrls);
+      const hasExplicitImages = payload.images !== undefined || payload.image_files !== undefined;
+      const newCost = Number(payload.cost_price);
 
-    const orderId = typeof current.sold_ref === "string" ? current.sold_ref : null;
-    const soldPrice = typeof current.sold_price === "number" ? current.sold_price : null;
-    const oldCost = typeof current.cost_price === "number" ? current.cost_price : 0;
-    const newCost = Number(payload.cost_price);
-    const costChanged = orderId !== null && soldPrice !== null && newCost !== oldCost;
-    const searchableProduct = {
-      ...current,
-      ...payload,
-      sku: current.sku,
-      slug,
-      category_name: payload.category_name,
-      brand_name: payload.brand_name,
-    };
+      // The callback may run again after a conflict: it only reads, computes and writes through `tx`.
+      return runTransaction($db, async (tx) => {
+        const current = readCurrent(await tx.get(pRef));
+        if (current.show) {
+          await assertCategoryBrandMappingExists(payload.category_id, payload.brand_id, tx);
+        }
 
-    const batch = writeBatch($db);
-    batch.update(pRef, {
-      name: payload.name,
-      slug,
-      category_id: payload.category_id,
-      category_name: payload.category_name,
-      brand_id: payload.brand_id,
-      brand_name: payload.brand_name,
-      seo_title: payload.seo_title ?? current.seo_title ?? "",
-      seo_description: payload.seo_description ?? current.seo_description ?? "",
-      seo_image: payload.seo_image ?? current.seo_image ?? "",
-      tiktok_url: payload.tiktok_url ?? current.tiktok_url ?? "",
-      cost_price: payload.cost_price,
-      sell_price: payload.sell_price,
-      condition: normalizeProductCondition(payload.condition ?? current.condition),
-      shutter: typeof payload.shutter === "string" ? payload.shutter.trim() || null : null,
-      defect_detail: payload.defect_detail ?? "",
-      free_gift_detail: payload.free_gift_detail ?? "",
-      cover_image: coverImage,
-      images,
-      search_text: buildProductSearchText(searchableProduct),
-      search_keywords: buildProductSearchKeywords(searchableProduct),
-      updated_at: serverTimestamp(),
-    });
+        const orderRef = typeof current.sold_ref === "string" && current.sold_ref
+          ? doc($db, "orders", current.sold_ref)
+          : null;
+        const productCostChanged = Number.isFinite(newCost) && newCost !== Number(current.cost_price ?? 0);
+        const orderSnap = orderRef && productCostChanged ? await tx.get(orderRef) : null;
+        const order = orderSnap?.exists() ? orderSnap.data() as Partial<OrderRecord> : null;
 
-    if (costChanged) {
-      const costDelta = newCost - oldCost;
-      const newProfit = soldPrice - newCost;
+        const images = hasExplicitImages
+          ? sanitizeProductImageUrls([...(payload.images ?? []), ...uploadedImages])
+          : sanitizeProductImageUrls(Array.isArray(current.images) ? current.images : []);
+        const coverImage = String(uploadedImages[0]
+          ?? payload.cover_image
+          ?? uploadedCoverImage
+          ?? images[0]
+          ?? (hasExplicitImages ? "" : current.cover_image ?? "")).trim();
+        const previousImages = Array.isArray(current.images) ? current.images : [];
+        const previousCoverImage = typeof current.cover_image === "string" ? current.cover_image : "";
+        const nextImageUrlSet = new Set([coverImage, ...images].filter(Boolean));
+        assertPublicReadyProduct({
+          ...current,
+          ...payload,
+          slug,
+          show: current.show,
+          images,
+          cover_image: coverImage,
+        });
 
-      batch.update(doc($db, "orders", orderId), {
-        cost_price_at_sale: newCost,
-        profit: newProfit,
-        updated_at: serverTimestamp(),
-      });
+        const searchableProduct = {
+          ...current,
+          ...payload,
+          sku: current.sku,
+          slug,
+          category_name: payload.category_name,
+          brand_name: payload.brand_name,
+        };
 
-      batch.set(
-        globalRef($db),
-        {
-          total_cost_amount: increment(costDelta),
-          total_profit_amount: increment(-costDelta),
+        tx.update(pRef, {
+          name: payload.name,
+          slug,
+          category_id: payload.category_id,
+          category_name: payload.category_name,
+          brand_id: payload.brand_id,
+          brand_name: payload.brand_name,
+          seo_title: payload.seo_title ?? current.seo_title ?? "",
+          seo_description: payload.seo_description ?? current.seo_description ?? "",
+          seo_image: payload.seo_image ?? current.seo_image ?? "",
+          tiktok_url: payload.tiktok_url ?? current.tiktok_url ?? "",
+          cost_price: payload.cost_price,
+          sell_price: payload.sell_price,
+          condition: normalizeProductCondition(payload.condition ?? current.condition),
+          shutter: typeof payload.shutter === "string" ? payload.shutter.trim() || null : null,
+          defect_detail: payload.defect_detail ?? "",
+          free_gift_detail: payload.free_gift_detail ?? "",
+          cover_image: coverImage,
+          images,
+          search_text: buildProductSearchText(searchableProduct),
+          search_keywords: buildProductSearchKeywords(searchableProduct),
           updated_at: serverTimestamp(),
-        },
-        { merge: true }
-      );
+        });
 
-      if (current.brand_id) {
-        batch.set(
-          doc($db, "dashboard_brand_stats", String(current.brand_id)),
-          {
-            cost_amount: increment(costDelta),
-            profit_amount: increment(-costDelta),
-            updated_at: serverTimestamp(),
-          },
-          { merge: true }
-        );
-      }
-    }
+        // A corrected cost follows the sale it belongs to. The order, not the product,
+        // is the record of what was added to the totals, so the deltas and the brand
+        // come from it. A cancelled sale has already been taken out of the totals.
+        if (orderRef && order?.status === "CONFIRMED") {
+          const costDelta = newCost - Number(order.cost_price_at_sale ?? 0);
+          const newProfit = Number(order.sold_price ?? 0) - newCost;
+          const profitDelta = newProfit - Number(order.profit ?? 0);
 
-    await commitWithUploadRollback(() => batch.commit(), uploadedUrls);
+          if (costDelta !== 0 || profitDelta !== 0) {
+            tx.update(orderRef, {
+              cost_price_at_sale: newCost,
+              profit: newProfit,
+              updated_at: serverTimestamp(),
+            });
+
+            tx.set(
+              globalRef($db),
+              {
+                total_cost_amount: increment(costDelta),
+                total_profit_amount: increment(profitDelta),
+                updated_at: serverTimestamp(),
+              },
+              { merge: true }
+            );
+
+            if (order.brand_id) {
+              tx.set(
+                doc($db, "dashboard_brand_stats", String(order.brand_id)),
+                {
+                  cost_amount: increment(costDelta),
+                  profit_amount: increment(profitDelta),
+                  updated_at: serverTimestamp(),
+                },
+                { merge: true }
+              );
+            }
+          }
+        }
+
+        return [...new Set([...previousImages, previousCoverImage].filter((url) => url && !nextImageUrlSet.has(url)))];
+      });
+    });
+
     await cleanupUploadedUrls(removedUrls);
 
     return pRef.id;
   };
 
+  // Transaction, not a batch: a batch cannot tell that another tab already deleted the
+  // product, and would take it out of the counters twice.
   const deleteProduct = async (productId: string) => {
     const pRef = doc($db, "products", productId);
-    const snap = await getDoc(pRef);
-    if (!snap.exists()) return;
 
-    const p = { id: snap.id, ...snap.data() } as ProductRecord;
-    if (isSoftDeletedProduct(p)) return;
-    const status = getProductStatus(p);
-    assertDeletableProduct(p);
-    const show = Boolean(p.show);
+    await runTransaction($db, async (tx) => {
+      const snap = await tx.get(pRef);
+      if (!snap.exists()) return;
 
-    const batch = writeBatch($db);
-    batch.update(pRef, {
-      is_deleted: true,
-      deleted_at: serverTimestamp(),
-      show: false,
-      is_sellable: false,
-      updated_at: serverTimestamp(),
-    });
-    batch.set(
-      globalRef($db),
-      {
-        total_products: increment(-1),
-        active_products: increment(status === "ACTIVE" ? -1 : 0),
-        reserved_products: increment(status === "RESERVED" ? -1 : 0),
-        sold_products: increment(status === "SOLD" ? -1 : 0),
-        visible_products: increment(show ? -1 : 0),
+      const p = { id: snap.id, ...snap.data() } as ProductRecord;
+      if (isSoftDeletedProduct(p)) return;
+      const status = getProductStatus(p);
+      assertDeletableProduct(p);
+      const show = Boolean(p.show);
+
+      tx.update(pRef, {
+        is_deleted: true,
+        deleted_at: serverTimestamp(),
+        show: false,
+        is_sellable: false,
         updated_at: serverTimestamp(),
-      },
-      { merge: true }
-    );
-    await batch.commit();
+      });
+      tx.set(
+        globalRef($db),
+        {
+          total_products: increment(-1),
+          active_products: increment(status === "ACTIVE" ? -1 : 0),
+          reserved_products: increment(status === "RESERVED" ? -1 : 0),
+          sold_products: increment(status === "SOLD" ? -1 : 0),
+          visible_products: increment(show ? -1 : 0),
+          updated_at: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    });
   };
 
+  /**
+   * Inverse of deleteProduct. The product comes back hidden (show=false), so
+   * visible_products is left alone. Restoring a product that is not deleted throws.
+   *
+   * The web SDK cannot run a query inside a transaction, so the slug is chosen just
+   * before it. A product saved with the same slug in that instant would leave two
+   * products sharing it; this one is hidden, and saving either in the edit form
+   * reports the duplicate.
+   */
+  const restoreProduct = async (productId: string) => {
+    const pRef = doc($db, "products", productId);
+    const readDeleted = (snap: { id: string; exists: () => boolean; data: () => any }) => {
+      if (!snap.exists()) throw new Error("Product not found");
+      const product = { id: snap.id, ...snap.data() } as ProductRecord;
+      if (!isSoftDeletedProduct(product)) throw new Error("สินค้านี้ถูกกู้คืนแล้วหรือไม่ได้ถูกลบ");
+      return product;
+    };
+
+    const slug = await findFreeSlugForRestore(readDeleted(await getDoc(pRef)));
+
+    return runTransaction($db, async (tx) => {
+      const product = readDeleted(await tx.get(pRef));
+      const status = getProductStatus(product);
+      const slugChanged = slug !== product.slug;
+      const restored = { ...product, slug };
+
+      tx.update(pRef, {
+        is_deleted: false,
+        deleted_at: null,
+        show: false,
+        is_sellable: status === "ACTIVE",
+        ...(slugChanged ? { slug } : {}),
+        search_text: buildProductSearchText(restored),
+        search_keywords: buildProductSearchKeywords(restored),
+        updated_at: serverTimestamp(),
+      });
+      tx.set(
+        globalRef($db),
+        {
+          total_products: increment(1),
+          active_products: increment(status === "ACTIVE" ? 1 : 0),
+          reserved_products: increment(status === "RESERVED" ? 1 : 0),
+          sold_products: increment(status === "SOLD" ? 1 : 0),
+          updated_at: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      return { id: productId, slug, slugChanged };
+    });
+  };
+
+  // Transaction for the same reason as deleteProduct: two tabs hiding the same product
+  // must lower visible_products once.
   const toggleShow = async (productId: string, nextShow: boolean) => {
     const pRef = doc($db, "products", productId);
-    const snap = await getDoc(pRef);
-    if (!snap.exists()) throw new Error("Product not found");
 
-    const current = { id: snap.id, ...snap.data() } as ProductRecord;
-    if (isSoftDeletedProduct(current)) throw new Error("Product not found");
-    if (nextShow) {
-      assertPublicReadyProduct({ ...current, show: true });
-      await assertCategoryBrandMappingExists(current.category_id, current.brand_id);
-    }
-    const currentShow = Boolean(current.show);
-    if (currentShow === nextShow) return;
+    await runTransaction($db, async (tx) => {
+      const snap = await tx.get(pRef);
+      if (!snap.exists()) throw new Error("Product not found");
 
-    const batch = writeBatch($db);
-    batch.update(pRef, { show: nextShow, updated_at: serverTimestamp() });
-    batch.set(
-      globalRef($db),
-      {
-        visible_products: increment(nextShow ? 1 : -1),
-        updated_at: serverTimestamp(),
-      },
-      { merge: true }
-    );
-    await batch.commit();
+      const current = { id: snap.id, ...snap.data() } as ProductRecord;
+      if (isSoftDeletedProduct(current)) throw new Error("Product not found");
+      if (nextShow) {
+        assertPublicReadyProduct({ ...current, show: true });
+        await assertCategoryBrandMappingExists(current.category_id, current.brand_id, tx);
+      }
+      if (Boolean(current.show) === nextShow) return;
+
+      tx.update(pRef, { show: nextShow, updated_at: serverTimestamp() });
+      tx.set(
+        globalRef($db),
+        {
+          visible_products: increment(nextShow ? 1 : -1),
+          updated_at: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    });
   };
 
   const setReserved = async (productId: string) => {
@@ -459,15 +564,42 @@ export function useProductsFirestore() {
     });
   };
 
+  // Counts products that are not soft-deleted. Deleted ones are counted and subtracted
+  // because documents from before the field existed have no is_deleted at all, and
+  // where("is_deleted", "==", false) would skip them. Equality filters only, so no
+  // composite index is needed.
+  const countLiveProducts = async (...filters: QueryConstraint[]) => {
+    const products = collection($db, "products");
+    const [all, deleted] = await Promise.all([
+      getCountFromServer(query(products, ...filters)),
+      getCountFromServer(query(products, ...filters, where("is_deleted", "==", true))),
+    ]);
+    return Math.max(0, all.data().count - deleted.data().count);
+  };
+
+  const countProductsInCategory = async (categoryId: string) =>
+    categoryId ? countLiveProducts(where("category_id", "==", categoryId)) : 0;
+
+  const countProductsInBrand = async (brandId: string, categoryId?: string) =>
+    brandId
+      ? countLiveProducts(
+          where("brand_id", "==", brandId),
+          ...(categoryId ? [where("category_id", "==", categoryId)] : []),
+        )
+      : 0;
+
   return {
-    getProductsPage: (input?: ProductsPageInput) => track(() => getProductsPage(input), "กำลังโหลดสินค้า..."),
-    getProducts: (count?: number, options?: { includeDeleted?: boolean }) => track(() => getProducts(count, options), "กำลังโหลดสินค้า..."),
-    getAllProducts: (options?: { includeDeleted?: boolean }) => track(() => getAllProducts(options), "กำลังโหลดสินค้า..."),
-    searchProductsByKeyword: (keyword: string, options?: { includeDeleted?: boolean }) => track(() => searchProductsByKeyword(keyword, options), "กำลังค้นหาสินค้า..."),
-    getProductById: (productId: string) => track(() => getProductById(productId), "กำลังโหลดข้อมูลสินค้า..."),
+    getProductsPage: (input?: ProductsPageInput) => track(() => getProductsPage(input), "กำลังโหลดสินค้า...", { blocking: false }),
+    getProducts: (count?: number, options?: { includeDeleted?: boolean }) => track(() => getProducts(count, options), "กำลังโหลดสินค้า...", { blocking: false }),
+    getAllProducts: (options?: { includeDeleted?: boolean }) => track(() => getAllProducts(options), "กำลังโหลดสินค้า...", { blocking: false }),
+    searchProductsByKeyword: (keyword: string, options?: { includeDeleted?: boolean }) => track(() => searchProductsByKeyword(keyword, options), "กำลังค้นหาสินค้า...", { blocking: false }),
+    getProductById: (productId: string) => track(() => getProductById(productId), "กำลังโหลดข้อมูลสินค้า...", { blocking: false }),
     createProduct: (payload: ProductInput) => track(() => createProduct(payload), "กำลังบันทึกสินค้า..."),
     updateProduct: (payload: ProductInput) => track(() => updateProduct(payload), "กำลังอัปเดตสินค้า..."),
     deleteProduct: (productId: string) => track(() => deleteProduct(productId), "กำลังลบสินค้า..."),
+    restoreProduct: (productId: string) => track(() => restoreProduct(productId), "กำลังกู้คืนสินค้า..."),
+    countProductsInCategory: (categoryId: string) => track(() => countProductsInCategory(categoryId), "กำลังนับสินค้า...", { blocking: false }),
+    countProductsInBrand: (brandId: string, categoryId?: string) => track(() => countProductsInBrand(brandId, categoryId), "กำลังนับสินค้า...", { blocking: false }),
     toggleShow: (productId: string, nextShow: boolean) => track(() => toggleShow(productId, nextShow), "กำลังอัปเดตการแสดงผลสินค้า..."),
     setReserved: (productId: string) => track(() => setReserved(productId), "กำลังอัปเดตสถานะสินค้า..."),
     setActive: (productId: string) => track(() => setActive(productId), "กำลังอัปเดตสถานะสินค้า..."),

@@ -2,7 +2,7 @@ import type { DocumentData, QueryDocumentSnapshot } from "firebase/firestore";
 
 // สถานะสินค้าอิงจาก AGENTS.md / firestore.spec.md
 // - ACTIVE: พร้อมขาย
-// - RESERVED: จองแล้ว ยังขายไม่ได้
+// - RESERVED: จองแล้ว (is_sellable=false) แต่ยังยืนยันการขายให้ผู้จองได้
 // - SOLD: ขายแล้ว และต้องผูกกับ orders/{orderId}
 export type ProductStatus = "ACTIVE" | "RESERVED" | "SOLD";
 
@@ -43,6 +43,7 @@ export type ProductRecord = ProductInput & {
   sku_seq?: number;
   is_sellable?: boolean;
   is_deleted?: boolean;
+  deleted_at?: unknown;
   last_status_before_sold?: ProductStatus | null;
   sold_at?: unknown;
   sold_price?: number | null;

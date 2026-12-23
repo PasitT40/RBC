@@ -103,7 +103,13 @@ export const uploadImageAsWebP = async (
     const fileName = `${Date.now()}_${file.name}`;
     const fileRef = storageRef(storage, `${folderPath}/${fileName}`);
     const snapshot = await uploadBytes(fileRef, file);
-    return await getDownloadURL(snapshot.ref);
+    try {
+      return await getDownloadURL(snapshot.ref);
+    } catch (error) {
+      // Without a URL nobody can reference or clean up this file later.
+      await deleteObject(snapshot.ref).catch(() => undefined);
+      throw error;
+    }
   } catch (error) {
     console.error("Error uploading image:", error);
     return null;

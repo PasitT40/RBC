@@ -248,7 +248,7 @@ export function useOrdersFirestore() {
   };
 
   return {
-    getReportPage: (input?: ReportPageInput) => track(() => getReportPage(input), "กำลังโหลดรายงาน..."),
+    getReportPage: (input?: ReportPageInput) => track(() => getReportPage(input), "กำลังโหลดรายงาน...", { blocking: false }),
     confirmSale: (payload: ConfirmSaleInput) => track(() => confirmSale(payload), "กำลังบันทึกการขาย..."),
     undoSale: (orderId: string) => track(() => undoSale(orderId), "กำลังยกเลิกการขาย..."),
   };

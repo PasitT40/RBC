@@ -117,8 +117,8 @@ export function useDashboardFirestore() {
   };
 
   return {
-    getConfirmedOrdersForDashboard: (input?: DashboardPeriodInput) => track(() => getConfirmedOrdersForDashboard(input), "กำลังโหลดข้อมูลแดชบอร์ด..."),
-    getDashboardStats: (input?: DashboardPeriodInput) => track(() => getDashboardStats(input), "กำลังโหลดข้อมูลแดชบอร์ด..."),
-    getDashboardBrandStats: (input?: DashboardBrandStatsInput) => track(() => getDashboardBrandStats(input), "กำลังโหลดข้อมูลแดชบอร์ด..."),
+    getConfirmedOrdersForDashboard: (input?: DashboardPeriodInput) => track(() => getConfirmedOrdersForDashboard(input), "กำลังโหลดข้อมูลแดชบอร์ด...", { blocking: false }),
+    getDashboardStats: (input?: DashboardPeriodInput) => track(() => getDashboardStats(input), "กำลังโหลดข้อมูลแดชบอร์ด...", { blocking: false }),
+    getDashboardBrandStats: (input?: DashboardBrandStatsInput) => track(() => getDashboardBrandStats(input), "กำลังโหลดข้อมูลแดชบอร์ด...", { blocking: false }),
   };
 }

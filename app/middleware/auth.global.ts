@@ -30,11 +30,17 @@ export default defineNuxtRouteMiddleware(async (to, from) => {
         return;
       }
     } catch (error) {
+      // ensureOwnerAccess returns false for "permission denied", so an error here means
+      // the check could not be completed, usually because the network is down. That says
+      // nothing about the account: keep the session, but let nobody in until it passes.
       console.error("Owner access check failed", error);
-      await signOut($auth);
-      clearOwnerAccess();
-      if (to.path !== "/login") return navigateTo("/login?denied=1");
-      return;
+      if (to.path === "/login") return;
+      return abortNavigation(createError({
+        statusCode: 503,
+        statusMessage: "Owner access check failed",
+        message: OWNER_CHECK_FAILED_MESSAGE,
+        fatal: true,
+      }));
     }
   }
 
