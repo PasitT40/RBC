@@ -189,6 +189,11 @@ const pageSize = ref(25);
 const pageCount = computed(() => Math.max(1, Math.ceil(sortedProducts.value.length / pageSize.value)));
 const listTop = ref<HTMLElement | null>(null);
 
+// แก้ไขสินค้าเสร็จแล้วกลับมาที่ผลค้นหาและตัวกรองเดิม
+const route = useRoute();
+const listUrl = useProductListUrl();
+watch(() => route.fullPath, (path) => { if (route.path === "/products") listUrl.value = path; }, { immediate: true });
+
 // มือถือแถบสถานะเลื่อนได้ แท็บที่เลือกจากลิงก์ต้องมองเห็น
 const tabRow = ref<HTMLElement | null>(null);
 const showSelectedTab = async () => {
@@ -411,7 +416,7 @@ const deleteLeftovers = async () => {
       </UiEmpty>
     </div>
     <div v-else-if="!sortedProducts.length" class="rbc-card">
-      <UiEmpty title="ไม่พบสินค้าที่ตรงกับตัวกรอง" text="ลองค้นด้วยคำที่สั้นลง เช่น ชื่อรุ่นหรือเลข SKU หรือดูในแท็บสถานะอื่น">
+      <UiEmpty title="ไม่พบสินค้าที่ตรงกับตัวกรอง" :text="search.trim() ? 'ลองค้นด้วยคำที่สั้นลง เช่น ชื่อรุ่นหรือเลข SKU หรือดูในแท็บสถานะอื่น' : 'ลองเอาตัวกรองบางอย่างออก หรือดูในแท็บสถานะอื่น'">
         <UiButton @click="clearFilters()">ล้างตัวกรอง</UiButton>
       </UiEmpty>
     </div>

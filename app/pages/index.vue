@@ -60,10 +60,11 @@ const loadTodo = async () => {
 };
 
 const stockItems = computed(() => [
+  { label: "ยังไม่ขาย", value: (stock.value?.active_products ?? 0) + (stock.value?.reserved_products ?? 0) },
   { label: "พร้อมขาย", value: stock.value?.active_products },
   { label: "จอง", value: stock.value?.reserved_products },
-  { label: "แสดงบนหน้าเว็บ", value: stock.value?.visible_products },
-  { label: "สินค้าทั้งหมด", value: stock.value?.total_products },
+  { label: "แสดงบนหน้าเว็บ (รวมที่ขายแล้ว)", value: stock.value?.visible_products },
+  { label: "เคยลงทั้งหมด", value: stock.value?.total_products },
 ]);
 
 onMounted(() => {

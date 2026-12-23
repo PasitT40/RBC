@@ -70,7 +70,10 @@ const choosePreset = (value: SalesPeriod) => {
   void loadReport();
 };
 
+/** ระหว่างพิมพ์ปี ช่องเดือนส่งค่าอย่าง 0002-10 ออกมาก่อน ยังไม่ต้องโหลด */
+const FIRST_MONTH = "2000-01";
 const chooseMonth = (edge: "from" | "to", value: string) => {
+  if (value && value < FIRST_MONTH) return;
   if (edge === "from") fromMonth.value = value;
   else toMonth.value = value;
   preset.value = fromMonth.value || toMonth.value ? "" : "all";
@@ -321,10 +324,10 @@ onMounted(() => {
         <button v-for="item in PRESETS" :key="item.value" type="button" :aria-pressed="preset === item.value" :disabled="loading || exporting" @click="choosePreset(item.value)">{{ item.label }}</button>
       </div>
       <UiField v-slot="{ id }" class="filters__month" label="จากเดือน">
-        <input :id="id" class="rbc-input" type="month" :value="fromMonth" :disabled="loading || exporting" @change="chooseMonth('from', ($event.target as HTMLInputElement).value)">
+        <input :id="id" class="rbc-input" :min="FIRST_MONTH" type="month" :value="fromMonth" :disabled="exporting" @change="chooseMonth('from', ($event.target as HTMLInputElement).value)">
       </UiField>
       <UiField v-slot="{ id }" class="filters__month" label="ถึงเดือน">
-        <input :id="id" class="rbc-input" type="month" :value="toMonth" :disabled="loading || exporting" @change="chooseMonth('to', ($event.target as HTMLInputElement).value)">
+        <input :id="id" class="rbc-input" :min="FIRST_MONTH" type="month" :value="toMonth" :disabled="exporting" @change="chooseMonth('to', ($event.target as HTMLInputElement).value)">
       </UiField>
       <UiButton v-if="!preset" variant="ghost" icon="mdi-close" :disabled="loading || exporting" @click="choosePreset('all')">ล้างช่วง</UiButton>
     </div>

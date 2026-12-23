@@ -17,6 +17,8 @@
 @media (max-width: 720px) {
   .rbc-savebar { margin: 16px -16px 0; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); }
   .rbc-page--nav .rbc-savebar { bottom: calc(65px + env(safe-area-inset-bottom)); padding-bottom: 10px; }
+  /* หน้าที่มีเมนูล่างอยู่แล้ว ซ่อนแถบนี้ไว้จนกว่าจะมีอะไรให้บันทึก */
+  .rbc-page--nav .rbc-savebar:not(:has(.is-dirty)) { display: none; }
   .rbc-savebar__inner { flex-wrap: wrap; }
   .rbc-savebar__inner > .rbc-btn { flex: 1; }
   .rbc-savebar__status { flex: 0 0 100%; }

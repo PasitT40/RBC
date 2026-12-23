@@ -45,6 +45,7 @@ const MAX_DETAIL_IMAGES = 10;
 
 const route = useRoute();
 const router = useRouter();
+const listUrl = useProductListUrl();
 const appToast = useAppToast();
 const { getCategories, getBrandsByCategory } = useCategoriesFirestore();
 const { getProductById, updateProduct } = useProductsFirestore();
@@ -296,7 +297,7 @@ const { isOpen: replaceDialogOpen, ask: askReplaceImages, settle: settleReplaceI
 const confirmReplaceImages = async () => (imageEntries.value.length ? askReplaceImages() : true);
 
 const goBack = () => {
-  router.push("/products");
+  router.push(listUrl.value);
 };
 
 watch(
@@ -442,7 +443,7 @@ const submit = handleSubmit(async (formValues) => {
 
     isSaved.value = true;
     appToast.success("บันทึกการแก้ไขแล้ว");
-    router.push("/products");
+    router.push(listUrl.value);
   } catch (error) {
     console.error("บันทึกการแก้ไขไม่สำเร็จ", error);
     appToast.error(error, "บันทึกการแก้ไขไม่สำเร็จ");

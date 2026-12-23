@@ -51,7 +51,9 @@ const bar = (x: number, value: number) => {
   return `M${x} ${y(0)}V${end}q0 ${-r * direction} ${r} ${-r * direction}h${w - 2 * r}q${r} 0 ${r} ${r * direction}V${y(0)}z`;
 };
 
-const shortAmount = (value: number) => (Math.abs(value) >= 1000 ? `${formatMoney(Math.abs(value) >= 100_000 ? Math.round(value / 1000) : Math.round(value / 100) / 10)}k` : formatMoney(value));
+// ทั้งกราฟใช้หน่วยเดียว แกนจะได้เป็นเลขสั้น ๆ
+const unit = computed(() => (Math.max(top.value, -bottom.value) >= 1_000_000 ? { size: 1_000_000, name: "ล้านบาท" } : Math.max(top.value, -bottom.value) >= 10_000 ? { size: 1000, name: "พันบาท" } : { size: 1, name: "บาท" }));
+const shortAmount = (value: number) => (value / unit.value.size).toLocaleString("th-TH", { maximumFractionDigits: unit.value.size === 1_000_000 ? 2 : 0 });
 const lastIndex = computed(() => props.data.length - 1);
 const columns = computed(() => props.data.map((row, index) => {
   const x = AXIS.left + index * slot.value;
@@ -109,7 +111,7 @@ const summary = computed(() => {
       </div>
     </div>
     <div class="rbc-hint trend__foot">
-      <span>{{ isTable ? "เดือนนี้นับถึงวันนี้" : "หน่วยพันบาท (k) · เดือนนี้นับถึงวันนี้" }}</span>
+      <span>{{ isTable ? "เดือนนี้นับถึงวันนี้" : `หน่วย${unit.name} · เดือนนี้นับถึงวันนี้` }}</span>
       <button type="button" class="rbc-link trend__switch" @click="isTable = !isTable; active = null">{{ isTable ? "ดูเป็นกราฟ" : "ดูเป็นตาราง" }}</button>
     </div>
   </div>

@@ -39,11 +39,15 @@ const KNOWN_PATTERNS: Array<[RegExp, string]> = [
   [/must be in YYYY-MM format$/, "รูปแบบเดือนไม่ถูกต้อง"],
   [/^Unsupported product status/, "สถานะสินค้านี้ใช้กับการทำรายการนี้ไม่ได้"],
   [/Missing or insufficient permissions/i, "บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้ ลองออกจากระบบแล้วเข้าใหม่"],
-  [/client is offline|network-request-failed|Failed to fetch/i, "เชื่อมต่ออินเทอร์เน็ตไม่ได้ กรุณาตรวจสอบสัญญาณแล้วลองใหม่"],
+  [/client is offline|network-request-failed|Failed to fetch|^(firestore\/)?unavailable$/i, "เชื่อมต่ออินเทอร์เน็ตไม่ได้ กรุณาตรวจสอบสัญญาณแล้วลองใหม่"],
 ];
 
-const toThaiMessage = (message: string) =>
-  KNOWN_ERRORS[message] ?? KNOWN_PATTERNS.find(([pattern]) => pattern.test(message))?.[1] ?? message;
+/** ข้อความที่ไม่รู้จักยังต้องอ่านออก และมีรายละเอียดสั้น ๆ ไว้แจ้งผู้ดูแลระบบ */
+const toThaiMessage = (message: string, code = "") => {
+  const known = KNOWN_ERRORS[message] ?? KNOWN_PATTERNS.find(([pattern]) => pattern.test(message) || pattern.test(code))?.[1];
+  if (known) return known;
+  return /[ก-๙]/.test(message) ? message : `ลองใหม่อีกครั้ง ถ้ายังไม่ได้ให้แจ้งผู้ดูแลระบบ (${code || message.slice(0, 80)})`;
+};
 
 // iziToast แสดงข้อความเป็น HTML ชื่อที่ผู้ใช้พิมพ์จึงต้อง escape เหลือไว้เฉพาะ <br> ที่ระบบใช้ขึ้นบรรทัดใหม่
 const HTML_ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -56,17 +60,20 @@ export function useAppToast() {
   const toast = useToast();
 
   const resolveErrorMessage = (input: unknown, fallback = "เกิดข้อผิดพลาด") => {
-    if (input instanceof Error && input.message.trim()) return toThaiMessage(input.message.trim());
+    if (input instanceof Error && input.message.trim()) return toThaiMessage(input.message.trim(), String((input as { code?: unknown }).code ?? ""));
     if (typeof input === "string" && input.trim()) return toThaiMessage(input.trim());
     return fallback;
   };
+
+  // มือถือมีแถบบันทึกและปุ่มของกล่องอยู่ล่างจอ ข้อความจึงขึ้นด้านบนแทนเพื่อไม่ให้บังปุ่ม
+  const isPhone = () => window.matchMedia("(max-width: 720px)").matches;
 
   const show = (kind: "success" | "error" | "warning", message: string, icon: string, action?: ToastAction) => {
     toast[kind]({
       title: "",
       message: toSafeHtml(message),
       icon: `mdi ${icon}`,
-      position: "bottomCenter",
+      position: isPhone() ? "topCenter" : "bottomCenter",
       // ข้อความที่ต้องอ่านหรือกดต่อต้องค้างนานกว่าข้อความสำเร็จ
       timeout: action ? 12000 : kind === "success" ? 3500 : 7000,
       ...(action

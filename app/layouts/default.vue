@@ -6,6 +6,7 @@ const { databaseId, isProduction, databaseLabel } = useDatabaseTag();
 const { shownEmail, initial } = useShellUser();
 const { isDark, toggle } = useThemeMode();
 const route = useRoute();
+const listUrl = useProductListUrl();
 
 const DAILY_MENU = [
   { title: "ภาพรวม", icon: "mdi-view-dashboard-outline", to: "/" },
@@ -99,7 +100,7 @@ watch(() => route.fullPath, () => { accountTarget.value = null; });
           variant="ghost"
           icon-only
           icon="mdi-arrow-left"
-          to="/products"
+          :to="listUrl"
           aria-label="กลับไปหน้าสินค้า"
         />
         <div class="rbc-top__text">

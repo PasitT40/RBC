@@ -508,7 +508,7 @@ onBeforeUnmount(() => {
           คัดลอกจาก <b>"{{ copySourceName }}"</b> แล้ว แก้ชื่อ ใส่รูป และกรอกตำหนิของเครื่องนี้ใหม่ รูป ตำหนิ และจำนวนชัตเตอร์ของเครื่องเดิมไม่ได้คัดลอกมา
         </UiNotice>
       </template>
-      <template #status><span :class="draft.unavailable.value && 'is-phone'">{{ draftStatus }}</span></template>
+      <template #status><span :class="draftStatus && 'is-phone'">{{ draftStatus }}</span></template>
     </ProductEditorForm>
 
     <ConfirmDialog

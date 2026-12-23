@@ -516,6 +516,8 @@ html[data-theme="dark"], html[data-theme="dark"] .v-application { background: va
 
 /* ===== toast ===== */
 .iziToast { background: var(--rbc-ink) !important; border: 0 !important; border-radius: var(--rbc-r-md) !important; font-family: var(--rbc-font) !important; box-shadow: var(--rbc-shadow-pop) !important; min-height: 44px !important; }
+.iziToast { pointer-events: none; }
+.iziToast .iziToast-close, .iziToast .iziToast-buttons { pointer-events: auto; }
 .iziToast::after { box-shadow: none !important; }
 .iziToast .iziToast-body { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 24px !important; }
 .iziToast .iziToast-message { color: var(--rbc-bg) !important; font-size: 14px !important; font-weight: 500; line-height: 1.55 !important; white-space: pre-line; margin: 0 !important; padding: 0 !important; float: none !important; }
@@ -540,5 +542,5 @@ html[data-theme="dark"] .iziToast .iziToast-close { filter: none; }
 
 @media (max-width: 720px) {
   .rbc-sheet .rbc-menu__head b { max-width: none; white-space: normal; }
-  .iziToast-wrapper-bottomCenter { padding: 0 16px 76px !important; }
+  .iziToast-wrapper-topCenter { padding: calc(8px + env(safe-area-inset-top)) 16px 0 !important; }
 }

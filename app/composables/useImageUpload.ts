@@ -81,7 +81,7 @@ async function processImage(
   let warning: string | undefined;
   if (Math.abs(srcRatio - targetRatio) / targetRatio > 0.02) {
     const ratioStr = simplifiedRatio(targetW, targetH);
-    warning = `ภาพถูก crop เป็น ${ratioStr} อัตโนมัติ`;
+    warning = `ระบบตัดขอบรูปให้เป็นสัดส่วน ${ratioStr} แล้ว`;
   }
 
   // Step 4: Center-crop to target ratio on canvas

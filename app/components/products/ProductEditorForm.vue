@@ -218,6 +218,7 @@ defineExpose({ showErrors });
               <div v-if="profit !== null" :class="['profit', profit < 0 && 'profit--loss']">
                 <div><div>กำไรโดยประมาณ</div><b class="rbc-num">{{ formatSigned(profit) }} บาท</b></div>
                 <div v-if="costPrice"><div>กำไรต่อทุน</div><b class="rbc-num">{{ ((profit / costPrice) * 100).toFixed(1) }}%</b></div>
+                <div v-if="profit < 0" class="profit__note">ราคาขายต่ำกว่าราคาทุน ตรวจสอบราคาอีกครั้งก่อนบันทึก</div>
               </div>
             </div>
           </section>
@@ -292,6 +293,7 @@ defineExpose({ showErrors });
 .field-warning { display: flex; gap: 6px; margin-top: 6px; font-size: 12.5px; font-weight: 600; line-height: 1.5; color: var(--rbc-warn-text); overflow-wrap: anywhere; }
 .profit { display: flex; flex-wrap: wrap; gap: 28px; padding: 12px 14px; border-radius: var(--rbc-r-md); background: var(--rbc-ok-bg); color: var(--rbc-ok-text); font-size: 12.5px; }
 .profit b { font-size: 20px; font-weight: 600; line-height: 1.3; }
+.profit__note { flex: 0 0 100%; margin-top: -18px; font-size: 13px; font-weight: 600; }
 .profit--loss { background: var(--rbc-danger-bg); color: var(--rbc-danger-text); }
 .scale-now { font-weight: 600; color: var(--rbc-ink); }
 .defect { position: relative; }
