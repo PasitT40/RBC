@@ -2,6 +2,7 @@ const admin = require("firebase-admin");
 const { getFirestore } = require("firebase-admin/firestore");
 const fs = require("fs");
 const path = require("path");
+const { writeBackup } = require("./lib/backup.cjs");
 
 const projectRoot = path.resolve(__dirname, "..");
 function resolveEnvPath(rootDir) {
@@ -60,10 +61,11 @@ function asNumber(value) {
 }
 
 async function main() {
-  const [productsSnap, ordersSnap, existingBrandStatsSnap] = await Promise.all([
+  const [productsSnap, ordersSnap, existingBrandStatsSnap, existingGlobalSnap] = await Promise.all([
     db.collection("products").get(),
     db.collection("orders").where("status", "==", "CONFIRMED").get(),
     db.collection("dashboard_brand_stats").get(),
+    db.collection("dashboard_stats").doc("global").get(),
   ]);
 
   const products = productsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
@@ -139,6 +141,12 @@ async function main() {
     console.log(JSON.stringify(summary, null, 2));
     return;
   }
+
+  const backupFile = writeBackup("dashboard-aggregates", databaseId, {
+    dashboard_stats_global: existingGlobalSnap.exists ? existingGlobalSnap.data() : null,
+    dashboard_brand_stats: Object.fromEntries(existingBrandStatsSnap.docs.map((doc) => [doc.id, doc.data()])),
+  });
+  console.log(`Backup of the current totals: ${backupFile}`);
 
   const batch = db.batch();
   batch.set(

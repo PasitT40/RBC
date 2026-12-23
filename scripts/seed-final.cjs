@@ -4,6 +4,7 @@ const admin = require("firebase-admin");
 const { getFirestore } = require("firebase-admin/firestore");
 const fs = require("fs");
 const path = require("path");
+const { assertDevelopmentTarget } = require("./lib/production-guard.cjs");
 const { PRODUCT_SKU_PREFIX } = require("./lib/product-sku.cjs");
 
 const projectRoot = path.resolve(__dirname, "..");
@@ -49,18 +50,14 @@ async function commitInChunks(db, ops, size = 450) {
 
 const envPath = resolveEnvPath(projectRoot);
 const env = parseEnvFile(envPath);
-const argv = new Set(process.argv.slice(2));
-const appEnv = process.env.APP_ENV || process.env.NODE_ENV || "development";
 const serviceAccountFile = env.SERVICE_ACCOUNT_KEY_FILE || "serviceAccountKey.json";
 const serviceAccountPath = path.join(projectRoot, serviceAccountFile);
 if (!fs.existsSync(serviceAccountPath)) {
   throw new Error(`Missing service account file: ${serviceAccountPath}`);
 }
-if (appEnv === "production" && !argv.has("--allow-production")) {
-  throw new Error("seed-final.cjs blocks production by default. Use --allow-production explicitly.");
-}
 const serviceAccount = require(serviceAccountPath);
 const databaseId = env.FIRESTORE_DATABASE_ID || "(default)";
+assertDevelopmentTarget({ script: "seed-final.cjs", databaseId });
 const app = admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
 const db = getFirestore(app, databaseId);
 const TS = admin.firestore.FieldValue.serverTimestamp;

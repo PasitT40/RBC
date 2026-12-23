@@ -2,6 +2,7 @@ const admin = require("firebase-admin");
 const { getFirestore } = require("firebase-admin/firestore");
 const fs = require("fs");
 const path = require("path");
+const { assertDevelopmentTarget } = require("./lib/production-guard.cjs");
 
 const projectRoot = path.resolve(__dirname, "..");
 
@@ -36,15 +37,10 @@ function parseEnvFile(filePath) {
 
 const argv = new Set(process.argv.slice(2));
 const dryRun = !argv.has("--execute");
-const allowProduction = argv.has("--allow-production");
 const deleteSettings = !argv.has("--keep-settings");
 const envPath = resolveEnvPath(projectRoot);
 const env = parseEnvFile(envPath);
 const appEnv = process.env.APP_ENV || process.env.NODE_ENV || "development";
-
-if (appEnv === "production" && !allowProduction) {
-  throw new Error("cleanup-dev-dataset.cjs blocks production by default. Use APP_ENV=development or pass --allow-production explicitly.");
-}
 
 const serviceAccountFile = env.SERVICE_ACCOUNT_KEY_FILE || "serviceAccountKey.json";
 const serviceAccountPath = path.join(projectRoot, serviceAccountFile);
@@ -55,6 +51,9 @@ if (!fs.existsSync(serviceAccountPath)) {
 
 const serviceAccount = require(serviceAccountPath);
 const databaseId = env.FIRESTORE_DATABASE_ID || "(default)";
+// Checked here, before anything is deleted: reseed runs this script first, and the seed
+// step refuses the same targets.
+assertDevelopmentTarget({ script: "cleanup-dev-dataset.cjs", databaseId });
 
 const app = admin.initializeApp({
   credential: admin.credential.cert(serviceAccount),

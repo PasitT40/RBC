@@ -210,7 +210,7 @@ async function verifyProductFlow(prefix) {
     brand_name: "Canon",
     cost_price: 10000,
     sell_price: 15000,
-    condition: "GOOD",
+    condition: 4,
     cover_image: first.url,
     images: [first.url, second.url],
     status: "ACTIVE",

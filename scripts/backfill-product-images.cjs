@@ -2,6 +2,7 @@ const admin = require("firebase-admin");
 const { getFirestore } = require("firebase-admin/firestore");
 const fs = require("fs");
 const path = require("path");
+const { assertDevelopmentTarget } = require("./lib/production-guard.cjs");
 
 const projectRoot = path.resolve(__dirname, "..");
 function resolveEnvPath(rootDir) {
@@ -40,6 +41,7 @@ function parseEnvFile(filePath) {
 
 const env = parseEnvFile(envPath);
 const databaseId = env.FIRESTORE_DATABASE_ID || "(default)";
+assertDevelopmentTarget({ script: "backfill-product-images.cjs", databaseId });
 const app = admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
 const db = getFirestore(app, databaseId);
 const TS = admin.firestore.FieldValue.serverTimestamp;

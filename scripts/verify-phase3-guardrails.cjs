@@ -2,6 +2,7 @@ const admin = require("firebase-admin");
 const { getFirestore } = require("firebase-admin/firestore");
 const fs = require("fs");
 const path = require("path");
+const { assertDevelopmentTarget } = require("./lib/production-guard.cjs");
 const { reserveNextProductSku } = require("./lib/product-sku.cjs");
 
 const projectRoot = path.resolve(__dirname, "..");
@@ -81,7 +82,7 @@ function getPublicProductIssues(product) {
   } else if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
     issues.push("ลิงก์สินค้ายังไม่ถูกต้อง");
   }
-  if (!categoryId) issues.push("กรุณาเลือกประเภทสินค้า");
+  if (!categoryId) issues.push("กรุณาเลือกหมวดหมู่");
   if (!brandId) issues.push("กรุณาเลือกแบรนด์");
   if (typeof product.cost_price !== "number" || Number.isNaN(costPrice)) {
     issues.push("กรุณาใส่ราคาทุน");
@@ -111,6 +112,7 @@ async function expectReject(fn, expectedMessage, label) {
 
 const env = parseEnvFile(envPath);
 const databaseId = env.FIRESTORE_DATABASE_ID || "(default)";
+assertDevelopmentTarget({ script: "verify-phase3-guardrails.cjs", databaseId });
 const app = admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
 const db = getFirestore(app, databaseId);
 const TS = admin.firestore.FieldValue.serverTimestamp;
@@ -174,7 +176,7 @@ async function createProduct(payload) {
     seo_image: payload.seo_image || "",
     cost_price: payload.cost_price,
     sell_price: payload.sell_price,
-    condition: payload.condition || "GOOD",
+    condition: payload.condition ?? 4,
     shutter: payload.shutter ?? null,
     defect_detail: payload.defect_detail || "",
     free_gift_detail: payload.free_gift_detail || "",
@@ -245,7 +247,7 @@ async function main() {
     brand_name: primary.brand_name,
     cost_price: 1000,
     sell_price: 2000,
-    condition: "GOOD",
+    condition: 4,
     shutter: "1234",
     defect_detail: "minor scratch",
     free_gift_detail: "battery",
@@ -267,7 +269,7 @@ async function main() {
       brand_name: primary.brand_name,
       cost_price: 1000,
       sell_price: 2000,
-      condition: "GOOD",
+      condition: 4,
       shutter: "1234",
       defect_detail: "minor scratch",
       free_gift_detail: "battery",
@@ -289,7 +291,7 @@ async function main() {
     brand_name: primary.brand_name,
     cost_price: 1000,
     sell_price: 2000,
-    condition: "GOOD",
+    condition: 4,
     shutter: "1234",
     defect_detail: "minor scratch",
     free_gift_detail: "battery",
@@ -309,7 +311,7 @@ async function main() {
       brand_name: primary.brand_name,
       cost_price: 1000,
       sell_price: 2000,
-      condition: "GOOD",
+      condition: 4,
       shutter: "1234",
       defect_detail: "minor scratch",
       free_gift_detail: "battery",
@@ -340,7 +342,7 @@ async function main() {
     brand_name: primary.brand_name,
     cost_price: 1000,
     sell_price: 2000,
-    condition: "GOOD",
+    condition: 4,
     shutter: "1234",
     defect_detail: "minor scratch",
     free_gift_detail: "battery",

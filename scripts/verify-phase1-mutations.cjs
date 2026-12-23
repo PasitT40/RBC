@@ -2,6 +2,7 @@ const admin = require("firebase-admin");
 const { getFirestore } = require("firebase-admin/firestore");
 const fs = require("fs");
 const path = require("path");
+const { assertDevelopmentTarget } = require("./lib/production-guard.cjs");
 const { reserveNextProductSku } = require("./lib/product-sku.cjs");
 
 const projectRoot = path.resolve(__dirname, "..");
@@ -41,6 +42,7 @@ function parseEnvFile(filePath) {
 
 const env = parseEnvFile(envPath);
 const databaseId = env.FIRESTORE_DATABASE_ID || "(default)";
+assertDevelopmentTarget({ script: "verify-phase1-mutations.cjs", databaseId });
 const app = admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
 const db = getFirestore(app, databaseId);
 const TS = admin.firestore.FieldValue.serverTimestamp;
@@ -151,7 +153,7 @@ async function createProduct(payload) {
     seo_image: payload.seo_image || "",
     cost_price: payload.cost_price,
     sell_price: payload.sell_price,
-    condition: payload.condition || "GOOD",
+    condition: payload.condition ?? 4,
     shutter: payload.shutter ?? null,
     defect_detail: payload.defect_detail || "",
     free_gift_detail: payload.free_gift_detail || "",
@@ -305,7 +307,7 @@ async function confirmSale(productId, soldPrice, soldChannel, fee = 0, idempoten
     if (!productSnap.exists) throw new Error("Product not found");
     const product = productSnap.data();
     if (product.is_deleted) throw new Error("Cannot sell deleted product");
-    if (product.is_sellable === false) throw new Error("Product is not sellable");
+    if (product.is_sellable === false && product.status !== "RESERVED") throw new Error("Product is not sellable");
     const status = product.status || "ACTIVE";
     if (status !== "ACTIVE" && status !== "RESERVED") throw new Error("Unsupported product status");
 
@@ -442,7 +444,7 @@ async function main() {
     brand_name: primary.brand_name,
     cost_price: 10000,
     sell_price: 15000,
-    condition: "GOOD",
+    condition: 4,
     cover_image: placeholder(`${prefix}-cover-a`),
     images: [placeholder(`${prefix}-detail-a`), placeholder(`${prefix}-detail-b`)],
     show: true,
@@ -472,7 +474,7 @@ async function main() {
     cover_image: placeholder(`${prefix}-cover-b`),
     images: [placeholder(`${prefix}-detail-b`), placeholder(`${prefix}-detail-c`)],
     seo_title: `${prefix} seo`,
-    condition: "LIKE_NEW",
+    condition: 4.5,
   });
   const updatedSnap = await db.collection("products").doc(createdProductId).get();
   const updated = updatedSnap.data();
@@ -542,7 +544,7 @@ async function main() {
     brand_name: primary.brand_name,
     cost_price: 12000,
     sell_price: 17000,
-    condition: "GOOD",
+    condition: 4,
     cover_image: placeholder(`${prefix}-sale-cover`),
     images: [placeholder(`${prefix}-sale-detail`)],
     show: true,
