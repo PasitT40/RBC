@@ -7,6 +7,8 @@ export default defineNuxtRouteMiddleware(async (to, from) => {
     if (localStorage.getItem("__test_auth_bypass__") === "true") return;
   }
 
+  // โฮสต์เติม / ท้ายลิงก์เมื่อรีโหลด /login/ จึงต้องนับเป็นหน้า login เหมือนกัน
+  const path = trimPath(to.path);
   if (to.path === "/public" || to.path.startsWith("/public/")) return;
 
   const { user, waitUntilReady } = useAuthSession();
@@ -16,7 +18,7 @@ export default defineNuxtRouteMiddleware(async (to, from) => {
 
   await waitUntilReady();
 
-  if (!user.value && to.path !== "/login") {
+  if (!user.value && path !== "/login") {
     return navigateTo("/login");
   }
 
@@ -26,7 +28,7 @@ export default defineNuxtRouteMiddleware(async (to, from) => {
       if (!isOwner) {
         await signOut($auth);
         clearOwnerAccess();
-        if (to.path !== "/login") return navigateTo("/login?denied=1");
+        if (path !== "/login") return navigateTo("/login?denied=1");
         return;
       }
     } catch (error) {
@@ -34,7 +36,7 @@ export default defineNuxtRouteMiddleware(async (to, from) => {
       // the check could not be completed, usually because the network is down. That says
       // nothing about the account: keep the session, but let nobody in until it passes.
       console.error("Owner access check failed", error);
-      if (to.path === "/login") return;
+      if (path === "/login") return;
       return abortNavigation(createError({
         statusCode: 503,
         statusMessage: "Owner access check failed",
@@ -44,7 +46,7 @@ export default defineNuxtRouteMiddleware(async (to, from) => {
     }
   }
 
-  if (user.value && to.path === "/login") {
+  if (user.value && path === "/login") {
     return navigateTo(homePath);
   }
 });
