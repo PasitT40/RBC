@@ -1,5 +1,5 @@
 import { collection, doc, getCountFromServer, getDoc, getDocs, increment, limit, orderBy, query, runTransaction, serverTimestamp, startAfter, where, writeBatch, type QueryConstraint, type Transaction } from "firebase/firestore";
-import type { OrderRecord, PageCursor, PageResult, ProductInput, ProductRecord, ProductsPageInput, ProductStatus } from "./firestore/types";
+import type { OrderRecord, PageCursor, PageResult, ProductInput, ProductRecord, ProductsPageInput, ProductStatus, ReservationInput } from "./firestore/types";
 import { IMAGE_UPLOAD_PROFILES, deleteStorageUrls, uploadImageAsWebP } from "./firestore/media";
 import {
   assertActivatableProduct,
@@ -13,6 +13,7 @@ import {
 } from "./firestore/products";
 import { normalizeProductCondition } from "./firestore/condition";
 import { assertPublicReadyProduct, normalizeProductSlug, sanitizeProductImageUrls } from "./firestore/publication";
+import { buildReservationDoc, cleanupReservation, newReservationRef, normalizeReservation } from "./firestore/reservations";
 import { allocateNextProductSku } from "./firestore/sku";
 import { globalRef } from "./firestore/utils";
 
@@ -540,28 +541,51 @@ export function useProductsFirestore() {
     });
   };
 
-  const setReserved = async (productId: string) => {
+  // Without details this touches the same documents as before, so it also works where the
+  // rules for `reservations` have not been deployed yet.
+  const setReserved = async (productId: string, details?: ReservationInput) => {
     const pRef = doc($db, "products", productId);
-    return runTransaction($db, async (tx) => {
+    const reservation = normalizeReservation(details);
+    const reservationRef = reservation ? newReservationRef($db) : null;
+
+    const leftoverId = await runTransaction($db, async (tx) => {
       const snap = await tx.get(pRef);
       if (!snap.exists()) throw new Error("Product not found");
       const current = { id: snap.id, ...snap.data() } as ProductRecord;
       assertReservableProduct(current);
-      tx.update(pRef, { status: "RESERVED", is_sellable: false, updated_at: serverTimestamp() });
+      tx.update(pRef, {
+        status: "RESERVED",
+        is_sellable: false,
+        reservation_id: reservationRef?.id ?? null,
+        updated_at: serverTimestamp(),
+      });
+      if (reservation && reservationRef) tx.set(reservationRef, buildReservationDoc(productId, reservation));
       tx.set(globalRef($db), { active_products: increment(-1), reserved_products: increment(1), updated_at: serverTimestamp() }, { merge: true });
+      return current.reservation_id ?? null;
     });
+
+    await cleanupReservation($db, leftoverId);
+    return { reservationId: reservationRef?.id ?? null };
   };
 
   const setActive = async (productId: string) => {
     const pRef = doc($db, "products", productId);
-    return runTransaction($db, async (tx) => {
+    const reservationId = await runTransaction($db, async (tx) => {
       const snap = await tx.get(pRef);
       if (!snap.exists()) throw new Error("Product not found");
       const current = { id: snap.id, ...snap.data() } as ProductRecord;
       assertActivatableProduct(current);
-      tx.update(pRef, { status: "ACTIVE", is_sellable: true, updated_at: serverTimestamp() });
+      tx.update(pRef, {
+        status: "ACTIVE",
+        is_sellable: true,
+        ...(current.reservation_id ? { reservation_id: null } : {}),
+        updated_at: serverTimestamp(),
+      });
       tx.set(globalRef($db), { active_products: increment(1), reserved_products: increment(-1), updated_at: serverTimestamp() }, { merge: true });
+      return current.reservation_id ?? null;
     });
+
+    return { cleanup: await cleanupReservation($db, reservationId) };
   };
 
   // Counts products that are not soft-deleted. Deleted ones are counted and subtracted
@@ -601,7 +625,7 @@ export function useProductsFirestore() {
     countProductsInCategory: (categoryId: string) => track(() => countProductsInCategory(categoryId), "กำลังนับสินค้า...", { blocking: false }),
     countProductsInBrand: (brandId: string, categoryId?: string) => track(() => countProductsInBrand(brandId, categoryId), "กำลังนับสินค้า...", { blocking: false }),
     toggleShow: (productId: string, nextShow: boolean) => track(() => toggleShow(productId, nextShow), "กำลังอัปเดตการแสดงผลสินค้า..."),
-    setReserved: (productId: string) => track(() => setReserved(productId), "กำลังอัปเดตสถานะสินค้า..."),
+    setReserved: (productId: string, details?: ReservationInput) => track(() => setReserved(productId, details), "กำลังอัปเดตสถานะสินค้า..."),
     setActive: (productId: string) => track(() => setActive(productId), "กำลังอัปเดตสถานะสินค้า..."),
   };
 }

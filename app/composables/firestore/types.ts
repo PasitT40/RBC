@@ -49,11 +49,36 @@ export type ProductRecord = ProductInput & {
   sold_price?: number | null;
   sold_channel?: string | null;
   sold_ref?: string | null;
+  // Set only while RESERVED, and only when customer details were entered.
+  reservation_id?: string | null;
   search_text?: string;
   search_keywords?: string[];
   created_at?: unknown;
   updated_at?: unknown;
 };
+
+// reservations/{id}: owner only. Never copy these fields to products or orders.
+export type ReservationInput = {
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  deposit_amount?: number | string | null; // a note, never part of sales figures
+  due_date?: string | null; // YYYY-MM-DD, the shop's local day
+  note?: string | null;
+};
+
+export type ReservationRecord = {
+  id: string;
+  product_id: string;
+  customer_name: string | null;
+  customer_phone: string | null;
+  deposit_amount: number | null;
+  due_date: string | null;
+  note: string | null;
+  created_at?: unknown; // when details were entered, not when the product was reserved
+  updated_at?: unknown;
+};
+
+export type ReservationCleanup = "none" | "done" | "failed";
 
 export type CategoryRecord = {
   id: string;
@@ -233,6 +258,8 @@ export type ReportPageInput = {
   status?: OrderStatus;
   brandId?: string;
   soldChannel?: string;
+  // Newest first. Drops orders that have no sold_at, so never use it for totals or CSV.
+  orderBySoldAt?: boolean;
 };
 
 export type DashboardPeriodInput = {

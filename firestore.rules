@@ -55,6 +55,37 @@ service cloud.firestore {
       allow read, write: if isOwner();
     }
 
+    function isNullableText(value, maxLength) {
+      return value == null || (value is string && value.size() <= maxLength);
+    }
+
+    function isValidReservation(data) {
+      return data.keys().hasOnly(['product_id', 'customer_name', 'customer_phone',
+          'deposit_amount', 'due_date', 'note', 'created_at', 'updated_at'])
+        && data.keys().hasAll(['product_id', 'customer_name', 'customer_phone',
+          'deposit_amount', 'due_date', 'note', 'created_at', 'updated_at'])
+        && data.product_id is string && data.product_id.size() > 0
+        && isNullableText(data.customer_name, 120)
+        && isNullableText(data.customer_phone, 40)
+        && isNullableText(data.note, 1000)
+        && (data.deposit_amount == null
+          || (data.deposit_amount is number && data.deposit_amount >= 0))
+        && (data.due_date == null
+          || (data.due_date is string && data.due_date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')))
+        && data.updated_at == request.time;
+    }
+
+    match /reservations/{docId} {
+      allow read, delete: if isOwner();
+      allow create: if isOwner()
+        && isValidReservation(request.resource.data)
+        && request.resource.data.created_at == request.time;
+      allow update: if isOwner()
+        && isValidReservation(request.resource.data)
+        && request.resource.data.product_id == resource.data.product_id
+        && request.resource.data.created_at == resource.data.created_at;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

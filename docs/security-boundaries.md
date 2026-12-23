@@ -11,6 +11,7 @@ Project: Camera Marketplace Backoffice / Public Catalog
 ## Admin-only collections
 - `owners`
 - `orders`
+- `reservations`
 - `dashboard_stats`
 - `dashboard_brand_stats`
 - `stats_ledger`
@@ -23,6 +24,7 @@ Project: Camera Marketplace Backoffice / Public Catalog
 - `category_brands`
 - `products`
 - `orders`
+- `reservations`
 - `dashboard_stats`
 - `dashboard_brand_stats`
 - `stats_ledger`

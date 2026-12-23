@@ -83,6 +83,7 @@ Do not expose operational or internal-only fields such as:
 - `sold_price`
 - `sold_channel`
 - `sold_ref`
+- `reservation_id`, and anything from the `reservations` collection (customer name, phone, deposit)
 - internal audit or aggregate data
 
 ## Response conventions

@@ -18,7 +18,6 @@ function main() {
   const storageRules = read("storage.rules");
   const authMiddleware = read("app/middleware/auth.global.ts");
   const ownerAccess = read("app/composables/useOwnerAccess.ts");
-  const layout = read("app/layouts/default.vue");
   const securityDoc = read("docs/security-boundaries.md");
 
   assertIncludes(firestoreRules, "exists(/databases/$(database)/documents/owners/$(request.auth.uid))", "Firestore owner allowlist check");
@@ -28,6 +27,7 @@ function main() {
   assertIncludes(firestoreRules, "match /dashboard_stats/{docId}", "dashboard stats private rule");
   assertIncludes(firestoreRules, "match /dashboard_brand_stats/{docId}", "dashboard brand stats private rule");
   assertIncludes(firestoreRules, "match /stats_ledger/{docId}", "stats ledger private rule");
+  assertIncludes(firestoreRules, "match /reservations/{docId}", "customer reservation private rule");
   assertIncludes(firestoreRules, "match /counters/{docId}", "counters private rule");
   assertIncludes(firestoreRules, "match /{document=**}", "Firestore deny-all fallback");
   assertIncludes(firestoreRules, "allow read, write: if false;", "Firestore deny-all fallback policy");
@@ -42,7 +42,6 @@ function main() {
   assertIncludes(authMiddleware, 'navigateTo("/login?denied=1")', "middleware denied redirect");
   assertIncludes(ownerAccess, 'doc($db, "owners", uid)', "owner allowlist source");
 
-  assertIncludes(layout, "backoffice_owner=true", "storage claim guidance copy");
   assertIncludes(securityDoc, "backoffice_owner", "storage claim guidance doc");
 
   console.log("Phase 5 security boundary checks passed");

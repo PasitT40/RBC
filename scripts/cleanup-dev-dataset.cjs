@@ -67,6 +67,7 @@ const bucket = admin.storage().bucket();
 const collectionNames = [
   "orders",
   "stats_ledger",
+  "reservations",
   "products",
   "category_brands",
   "brands",

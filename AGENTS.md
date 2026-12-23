@@ -10,6 +10,7 @@
 - SELL and UNDO SALE must use Firestore Transactions
 - Use stats_ledger for idempotency
 - Dashboard docs are cached aggregates, update on writes
+- Customer details of a reservation live only in `reservations/{id}` (owner only), never in `products` or `orders`
 
 ## Required flows
 - createProduct (batch)

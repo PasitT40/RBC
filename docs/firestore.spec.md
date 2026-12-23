@@ -149,6 +149,7 @@ Semantics:
 - sold_price
 - sold_channel
 - sold_ref
+- reservation_id (optional; set only while `RESERVED` and only when customer details were entered)
 - search_text
 - search_keywords[]
 - created_at
@@ -215,6 +216,22 @@ Semantics:
 - `sold_at` should represent the effective sale date selected by the operator
 - `sold_yyyymm` should be derived from `sold_at`
 - cancelled orders are retained for audit history
+
+### reservations
+Path:
+- `reservations/{autoId}` (owner only)
+
+Fields (all required; blank details are `null`):
+- product_id
+- customer_name, customer_phone, note
+- deposit_amount (a note only, never part of sales figures)
+- due_date (`YYYY-MM-DD`, shop local day)
+- created_at, updated_at
+
+Rules:
+- customer data must not be copied to `products` or `orders`: the public API reads `products` with admin rights
+- a reservation that no `RESERVED` product points to is a leftover and should be deleted
+- editing details must not change `products.updated_at`, which is the storefront's default sort
 
 ### dashboard_stats
 `dashboard_stats/global`
@@ -358,7 +375,7 @@ Rules:
 
 ### setReserved
 Type:
-- Batch
+- Transaction
 
 Valid transition:
 - `ACTIVE -> RESERVED`
@@ -371,10 +388,14 @@ Steps:
 5. update dashboard counters:
    - `active_products --`
    - `reserved_products ++`
+6. set `reservation_id`: the new reservation id when details were entered, otherwise `null`
+7. create `reservations/{id}` only when details were entered
+
+Without details the flow does not touch `reservations`.
 
 ### setActive
 Type:
-- Batch
+- Transaction
 
 Valid transition:
 - `RESERVED -> ACTIVE`
@@ -387,6 +408,9 @@ Steps:
 5. update dashboard counters:
    - `reserved_products --`
    - `active_products ++`
+6. clear `reservation_id` when it is set
+
+After the transaction, delete the reservation document. A failed delete is reported and can be retried; it never undoes the status change. `confirmSale` follows the same rule.
 
 ### deleteProduct
 Type:

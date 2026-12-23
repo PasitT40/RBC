@@ -54,6 +54,7 @@ function matches(value: unknown, { op, value: expected }: Filter): boolean {
 /** In-memory Firestore that honours filters, type ordering, cursors, limits and count(), and records every query. */
 export function createFakeDb(collections: Record<string, Record<string, Data>>, options: { failCount?: boolean } = {}) {
   const queries: QueryShape[] = [];
+  const openedCollections: string[] = [];
 
   const makeSnapshot = (id: string, data: Data | undefined): DocumentSnapshot =>
     ({ id, exists: data !== undefined, data: () => data, get: (field: string) => data?.[field] }) as unknown as DocumentSnapshot;
@@ -121,8 +122,8 @@ export function createFakeDb(collections: Record<string, Record<string, Data>>, 
     };
   };
 
-  const db = { collection: (name: string) => makeQuery(name, [], [], null, null) } as unknown as Firestore;
-  return { db, queries };
+  const db = { collection: (name: string) => { openedCollections.push(name); return makeQuery(name, [], [], null, null); } } as unknown as Firestore;
+  return { db, queries, openedCollections };
 }
 
 export function makeReq(query: Data = {}): Request {

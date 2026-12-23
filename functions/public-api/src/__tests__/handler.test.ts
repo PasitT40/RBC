@@ -18,6 +18,7 @@ const PRIVATE_FIELDS = {
   sold_price: 876543,
   sold_channel: "LEAK",
   sold_ref: "LEAK",
+  reservation_id: "LEAK",
 };
 
 function product(id: string, status: string) {
@@ -53,14 +54,19 @@ async function call(url: string, method = "GET") {
   return { status: res.statusCode, headers, body: res.body, json: res.body ? JSON.parse(res.body) : null };
 }
 
+let openedCollections: string[] = [];
+
 beforeEach(() => {
-  state.db = createFakeDb({
+  const fake = createFakeDb({
     categories: { cat1: { name: "Film", slug: "film", is_active: true, order: 1 } },
     brands: { canon1: { name: "Canon", slug: "canon", is_active: true, order: 1 } },
     category_brands: { cat1__canon1: { category_id: "cat1", brand_id: "canon1", is_active: true, order: 1 } },
     settings: { site: { banners: [{ image_url: "https://example.com/b.webp" }], ...PRIVATE_FIELDS } },
     products: { active: product("active", "ACTIVE"), sold: product("sold", "SOLD"), reserved: product("reserved", "RESERVED") },
-  }).db;
+    reservations: { r1: { product_id: "reserved", customer_name: "LEAK", customer_phone: "LEAK" } },
+  });
+  state.db = fake.db;
+  openedCollections = fake.openedCollections;
 });
 
 const ROUTES: Array<[string, string]> = [
@@ -92,7 +98,9 @@ describe("public API handler", () => {
 
   it.each(ROUTES)("never exposes private fields from %s", async (url) => {
     const { body } = await call(url);
-    expect(body).not.toMatch(/cost_price|sold_|is_sellable|last_status_before_sold|search_text|search_keywords|LEAK|987654|876543/);
+    expect(body).not.toMatch(/reservation|cost_price|sold_|is_sellable|last_status_before_sold|search_text|search_keywords|LEAK|987654|876543/);
+    // The API uses admin rights, so the security rules do not stop it from reading these.
+    expect(openedCollections).not.toContain("reservations");
   });
 
   it("accepts a trailing slash", async () => {

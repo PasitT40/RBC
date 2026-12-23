@@ -1,6 +1,7 @@
-import { Timestamp, collection, doc, getDocs, increment, limit, query, runTransaction, serverTimestamp, startAfter, where, type QueryConstraint } from "firebase/firestore";
+import { Timestamp, collection, doc, getDocs, increment, limit, orderBy, query, runTransaction, serverTimestamp, startAfter, where, type QueryConstraint } from "firebase/firestore";
 import type { ConfirmSaleInput, OrderRecord, OrderStatus, PageCursor, PageResult, ProductRecord, ProductStatus, ReportPageInput } from "./firestore/types";
 import { assertSellableProduct, getProductStatus } from "./firestore/products";
+import { cleanupReservation } from "./firestore/reservations";
 import { globalRef, monthKey, normalizeDashboardPeriod } from "./firestore/utils";
 
 export function useOrdersFirestore() {
@@ -44,6 +45,10 @@ export function useOrdersFirestore() {
 
     if (input.brandId) constraints.push(where("brand_id", "==", input.brandId));
     if (input.soldChannel) constraints.push(where("sold_channel", "==", input.soldChannel));
+    // Only these shapes have an index; a month range keeps its stored order.
+    if (input.orderBySoldAt && period.kind !== "range" && !input.brandId && !input.soldChannel) {
+      constraints.push(orderBy("sold_at", "desc"));
+    }
     constraints.push(limit(pageSize));
     if (input.cursor) constraints.push(startAfter(input.cursor));
 
@@ -76,17 +81,17 @@ export function useOrdersFirestore() {
     const soldAtTimestamp = Timestamp.fromDate(soldAt);
     const soldMonthKey = monthKey(soldAt);
 
-    return runTransaction($db, async (tx) => {
+    const { reservationId, ...result } = await runTransaction($db, async (tx) => {
       const ledgerRef = doc($db, "stats_ledger", `SALE_APPLIED_${orderRef.id}`);
       const ledgerSnap = await tx.get(ledgerRef);
       if (ledgerSnap.exists()) {
-        return { orderId: orderRef.id, applied: false };
+        return { orderId: orderRef.id, applied: false, reservationId: null };
       }
 
       const existingOrderSnap = await tx.get(orderRef);
       if (existingOrderSnap.exists()) {
         const existingStatus = (existingOrderSnap.data() as Record<string, any>).status as OrderStatus;
-        if (existingStatus === "CONFIRMED") return { orderId: orderRef.id, applied: false };
+        if (existingStatus === "CONFIRMED") return { orderId: orderRef.id, applied: false, reservationId: null };
         throw new Error("Order id already exists with non-confirmed state");
       }
 
@@ -135,6 +140,7 @@ export function useOrdersFirestore() {
         sold_price: soldPrice,
         sold_channel: payload.sold_channel,
         sold_ref: orderRef.id,
+        ...(product.reservation_id ? { reservation_id: null } : {}),
         updated_at: serverTimestamp(),
       });
 
@@ -169,8 +175,11 @@ export function useOrdersFirestore() {
 
       tx.set(ledgerRef, buildLedgerPayload("SALE_APPLIED", orderRef.id, payload.productId), { merge: true });
 
-      return { orderId: orderRef.id, applied: true };
+      return { orderId: orderRef.id, applied: true, reservationId: product.reservation_id ?? null };
     });
+
+    // The sale is already saved: a failed cleanup is reported, never thrown.
+    return { ...result, cleanup: await cleanupReservation($db, reservationId) };
   };
 
   const undoSale = async (orderId: string) => {
