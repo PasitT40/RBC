@@ -7,22 +7,30 @@ service firebase.storage {
     }
 
     match /products/{productId}/{allPaths=**} {
-      allow read: if true;
+      // Files are public by URL; only the owner may list a folder.
+      allow get: if true;
+      allow list: if isOwner();
       allow write: if isOwner();
     }
 
     match /categories/{categoryId}/{allPaths=**} {
-      allow read: if true;
+      // Files are public by URL; only the owner may list a folder.
+      allow get: if true;
+      allow list: if isOwner();
       allow write: if isOwner();
     }
 
     match /brands/{brandId}/{allPaths=**} {
-      allow read: if true;
+      // Files are public by URL; only the owner may list a folder.
+      allow get: if true;
+      allow list: if isOwner();
       allow write: if isOwner();
     }
 
     match /settings/{docId}/{allPaths=**} {
-      allow read: if true;
+      // Files are public by URL; only the owner may list a folder.
+      allow get: if true;
+      allow list: if isOwner();
       allow write: if isOwner();
     }
 
