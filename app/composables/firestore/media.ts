@@ -100,7 +100,7 @@ export const uploadImageAsWebP = async (
 
   try {
     const file = await convertToWebP(rawFile, options);
-    const fileName = `${Date.now()}_${file.name}`;
+    const fileName = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}_${file.name}`;
     const fileRef = storageRef(storage, `${folderPath}/${fileName}`);
     const snapshot = await uploadBytes(fileRef, file);
     try {
