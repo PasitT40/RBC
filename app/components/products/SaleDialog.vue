@@ -155,8 +155,8 @@ const readSavedSale = async (orderId: string, sent: Parameters<typeof matchSaved
     payments: saved.payments ?? [],
     rev: saved.payments_rev ?? 0,
     slips,
-    note: [
-      isSame ? "" : `การขายนี้บันทึกไว้แล้วตั้งแต่ครั้งแรก ราคา ${formatMoney(saved.sold_price)} บาท ที่แก้หลังจากนั้นไม่ถูกบันทึก ตรวจอีกครั้งที่หน้ารายงาน`,
+    note: isSame && !skippedSlips ? "" : [
+      isSame ? "บันทึกการขายแล้ว" : `การขายนี้บันทึกไว้แล้วตั้งแต่ครั้งแรก ราคา ${formatMoney(saved.sold_price)} บาท ที่แก้หลังจากนั้นไม่ถูกบันทึก ตรวจอีกครั้งที่หน้ารายงาน`,
       skippedSlips ? `สลิป ${skippedSlips} รูปยังไม่ได้แนบ เพราะไม่ตรงกับเงินที่บันทึกไว้` : "",
     ].filter(Boolean).join(" · "),
   };

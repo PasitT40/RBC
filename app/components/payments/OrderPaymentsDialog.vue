@@ -43,6 +43,7 @@ let openId = 0;
 
 const loadDeposit = async (depositId: string, month: string) => {
   const id = openId;
+  const opened = order.value;
   deposits.value = { ...deposits.value, [depositId]: { status: "loading", others: 0, month, items: [] } };
   let next: LoadedDeposit = { status: "error", others: 0, month, items: [] };
   try {
@@ -51,9 +52,9 @@ const loadDeposit = async (depositId: string, month: string) => {
     if (truncated) throw new Error("Deposit members are incomplete");
     const members = items.filter((item) => item.status === "CONFIRMED")
       .flatMap((item) => (item.payments ?? []).filter((payment) => payment.bank_deposit_id === depositId).map((payment) => ({ order: item, payment })));
-    // รายการที่เปิดอยู่อาจเก่ากว่าที่บันทึกไว้จริง บอกก่อนเริ่มแก้ ระหว่างบันทึกเลขรอบเปลี่ยนเพราะเราเอง
-    if (id === openId && order.value && !conflict.value && !isSaving.value && !isUploadStep.value) {
-      conflict.value = checkFreshOrder(order.value, items.find((item) => item.id === order.value?.id), 0);
+    // รายการที่เปิดอยู่อาจเก่ากว่าที่บันทึกไว้จริง บอกก่อนเริ่มแก้ ถ้ากล่องนี้บันทึกไปแล้วระหว่างโหลด เลขรอบเปลี่ยนเพราะเราเอง
+    if (id === openId && opened && opened === order.value && isOpen.value && !conflict.value && !isSaving.value) {
+      conflict.value = checkFreshOrder(opened, items.find((item) => item.id === opened.id), 0);
       if (conflict.value) emit("reload");
     }
     next = { status: "ready", others: Math.max(0, members.length - 1), month, items: members };
