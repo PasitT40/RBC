@@ -5,8 +5,8 @@ import type { AccountHolderType, BankAccountRecord, BankCode, OrderRecord } from
 import { formatMoney } from "~/utils/format";
 import { accountLabel } from "~/utils/paymentForm";
 import {
-  BANK_LABELS, REPORTING_AMOUNT_WITH_COUNT, REPORTING_COPY, REPORTING_COUNT_WITH_AMOUNT, REPORTING_NEAR_RATIO,
-  getReportingKey, getReportingLevel, summarizeReporting,
+  BANK_LABELS, REPORTING_AMOUNT_WITH_COUNT, REPORTING_COPY, REPORTING_COUNT_ALONE, REPORTING_COUNT_WITH_AMOUNT, REPORTING_NEAR_RATIO,
+  describeReporting, getReportingKey, getReportingLevel, summarizeReporting,
 } from "~/utils/payments";
 
 /** version เปลี่ยนเมื่อมีเงินเข้าใหม่ ต้องโหลดยอดปีใหม่ */
@@ -55,11 +55,13 @@ const groups = computed(() => {
     const level = getReportingLevel(group.count, group.amount);
     const accounts = props.accounts.filter((account) => group.accountIds.includes(account.id));
     const names = accounts.map((account) => `${accountLabel(account)}${account.is_active ? "" : " (ปิดใช้แล้ว)"}`).join(", ");
+    // ครบ 400 ครั้งแล้วแถบจะเต็มค้าง จึงเปลี่ยนไปเทียบกับเกณฑ์จำนวนครั้งอย่างเดียว
+    const countLimit = group.count < REPORTING_COUNT_WITH_AMOUNT ? REPORTING_COUNT_WITH_AMOUNT : REPORTING_COUNT_ALONE;
     return {
-      ...group, level,
+      ...group, level, left: describeReporting(group.count, group.amount),
       accountText: `${group.accountIds.length} บัญชี${names ? `: ${names}` : ""}`,
       meters: [
-        { text: `${formatMoney(group.count)} / ${formatMoney(REPORTING_COUNT_WITH_AMOUNT)} ครั้ง`, ratio: group.count / REPORTING_COUNT_WITH_AMOUNT },
+        { text: `${formatMoney(group.count)} / ${formatMoney(countLimit)} ครั้ง`, ratio: group.count / countLimit },
         { text: `${formatMoney(group.amount)} / ${formatMoney(REPORTING_AMOUNT_WITH_COUNT)} บาท`, ratio: group.amount / REPORTING_AMOUNT_WITH_COUNT },
       ].map((meter) => ({ ...meter, tone: level === "reached" ? "over" : meter.ratio >= REPORTING_NEAR_RATIO ? "warn" : "" })),
     };
@@ -85,12 +87,12 @@ const groups = computed(() => {
     <template v-else>
       <div class="rbc-tablewrap desktop">
         <table class="rbc-t">
-          <thead><tr><th scope="col">ธนาคาร · เจ้าของบัญชี</th><th scope="col">จำนวนครั้ง</th><th scope="col">ยอดเงินเข้า</th><th scope="col">เทียบเกณฑ์</th></tr></thead>
+          <thead><tr><th scope="col">ธนาคาร · เจ้าของบัญชี</th><th scope="col">จำนวนครั้ง</th><th scope="col">ยอดที่นับ<small class="basis">สุทธิ ยกเว้นบัตรนับยอดเต็ม</small></th><th scope="col">เทียบเกณฑ์</th></tr></thead>
           <tbody>
             <tr v-for="group in groups" :key="group.key">
               <td><div class="strong">{{ BANK_LABELS[group.bank] }} · {{ group.holder_name }} <HolderTypeBadge :type="group.holder_type" /></div><div class="minor rbc-num">{{ group.accountText }}</div></td>
               <td v-for="meter in group.meters" :key="meter.text"><div :class="['meter', meter.tone && `meter--${meter.tone}`]"><div class="meter__bar" aria-hidden="true"><i :style="{ width: `${Math.min(100, meter.ratio * 100)}%` }" /></div><span class="rbc-num">{{ meter.text }}</span></div></td>
-              <td><span :class="`rbc-badge rbc-badge--plain rbc-badge--${LEVEL_TONES[group.level]}`">{{ REPORTING_COPY.levels[group.level] }}</span></td>
+              <td><span :class="`rbc-badge rbc-badge--plain rbc-badge--${LEVEL_TONES[group.level]}`">{{ REPORTING_COPY.levels[group.level] }}</span><div v-if="group.left" class="left rbc-num">{{ group.left }}</div></td>
             </tr>
           </tbody>
         </table>
@@ -102,12 +104,13 @@ const groups = computed(() => {
             <span :class="`rbc-badge rbc-badge--plain rbc-badge--${LEVEL_TONES[group.level]}`">{{ REPORTING_COPY.levels[group.level] }}</span>
           </div>
           <div v-for="meter in group.meters" :key="meter.text" :class="['meter', meter.tone && `meter--${meter.tone}`]"><div class="meter__bar" aria-hidden="true"><i :style="{ width: `${Math.min(100, meter.ratio * 100)}%` }" /></div><span class="rbc-num">{{ meter.text }}</span></div>
+          <div v-if="group.left" class="left rbc-num">{{ group.left }}</div>
         </li>
       </ul>
     </template>
     <div class="foot">
       <p v-if="status === 'ready' && summary.unassigned"><b class="rbc-num">เงินที่ยังไม่ระบุบัญชี {{ formatMoney(summary.unassigned.payments) }} รายการ {{ formatMoney(summary.unassigned.gross) }} บาท</b> ยังไม่ได้นับในส่วนนี้ เติมบัญชีได้ที่แท็บยอดขาย</p>
-      รวมทุกบัญชีของเจ้าของคนเดียวกันในธนาคารเดียวกัน นับตามปีปฏิทิน (1 ม.ค. – 31 ธ.ค.) จากวันที่เงินเข้า ไม่ขึ้นกับช่วงเวลาที่เลือกด้านบน เงินสดไม่นับ · บัตรเครดิตนับยอดเต็มก่อนหักค่าธรรมเนียม และนับ 1 ครั้งต่อการจ่าย 1 ครั้ง ส่วนวิธีอื่นนับยอดที่เข้าบัญชีจริง ตัวเลขจึงอาจไม่เท่ากับตาราง “เงินเข้าแต่ละบัญชี”
+      รวมทุกบัญชีของเจ้าของคนเดียวกันในธนาคารเดียวกัน นับตามปีปฏิทิน (1 ม.ค. – 31 ธ.ค.) จากวันที่เงินเข้า ไม่ขึ้นกับช่วงเวลาที่เลือกด้านบน เงินสดไม่นับ · โอนและ COD นับยอดสุทธิหลังหักค่าธรรมเนียม เงินที่เข้าเป็นก้อนเดียวนับ 1 ครั้ง · บัตรเครดิตนับยอดเต็มก่อนหักค่าธรรมเนียม และนับ 1 ครั้งต่อการจ่าย 1 ครั้ง ตัวเลขจึงอาจไม่เท่ากับตาราง “เงินเข้าแต่ละบัญชี”
     </div>
   </section>
 </template>
@@ -117,6 +120,8 @@ const groups = computed(() => {
 .intro { gap: 10px; padding-bottom: 16px; }
 .strong { font-weight: 600; }
 .minor { font-size: 12.5px; color: var(--rbc-ink-3); }
+.left { margin-top: 4px; font-size: 13px; font-weight: 600; line-height: 1.5; color: var(--rbc-ink-2); }
+.basis { display: block; font-size: 12px; font-weight: 400; }
 .meter { display: grid; gap: 3px; min-width: 150px; font-size: 12.5px; color: var(--rbc-ink-2); white-space: nowrap; }
 .meter__bar { height: 8px; overflow: hidden; border-radius: 4px; background: var(--rbc-surface-3); }
 .meter__bar i { display: block; height: 100%; border-radius: 4px; background: var(--rbc-ink-3); }

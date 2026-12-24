@@ -278,6 +278,24 @@ export const getReportingLevel = (count: number, amount: number): ReportingLevel
   return isNear ? "near" : "below";
 };
 
+/** บอกว่าเหลืออีกเท่าไรจึงถึงเกณฑ์ มีสองทาง: จำนวนครั้งกับยอดพร้อมกัน หรือจำนวนครั้งอย่างเดียว (ชั่วคราวเหมือน REPORTING_COPY) */
+export const describeReporting = (count: number, amount: number): string => {
+  if (!count) return "";
+  const { reachesCountAlone, reachesCountAndAmount } = checkReportingLimits(count, amount);
+  const [alone, withAmount, target] = [REPORTING_COUNT_ALONE, REPORTING_COUNT_WITH_AMOUNT, REPORTING_AMOUNT_WITH_COUNT].map(formatCount);
+  if (reachesCountAlone) return `ครบ ${alone} ครั้งแล้ว ถึงเกณฑ์จากจำนวนครั้งอย่างเดียว`;
+  if (reachesCountAndAmount) return `ครบทั้ง ${withAmount} ครั้งและ ${target} บาทแล้ว`;
+
+  const countLeft = REPORTING_COUNT_WITH_AMOUNT - count;
+  // ปัดขึ้น ไม่อย่างนั้นขาดไม่ถึงบาทจะขึ้นว่าเหลือ 0 บาท
+  const amountLeft = Math.ceil((toSatang(REPORTING_AMOUNT_WITH_COUNT) - toSatang(amount)) / 100);
+  const text = countLeft <= 0 ? `ครบ ${withAmount} ครั้งแล้ว เหลืออีก ${formatCount(amountLeft)} บาทถึงเกณฑ์`
+    : amountLeft <= 0 ? `ครบ ${target} บาทแล้ว เหลืออีก ${formatCount(countLeft)} ครั้งถึงเกณฑ์`
+      : `เหลืออีก ${formatCount(countLeft)} ครั้งและ ${formatCount(amountLeft)} บาทถึงเกณฑ์`;
+  return count >= REPORTING_COUNT_ALONE * REPORTING_NEAR_RATIO
+    ? `${text} หรืออีก ${formatCount(REPORTING_COUNT_ALONE - count)} ครั้งครบ ${alone} ครั้ง` : text;
+};
+
 const cleanHolder = (name: string) => name.normalize("NFC").trim().replace(/\s+/g, " ");
 
 /** บัญชีที่คีย์เดียวกันนับรวมกันในสรุปรายปี ธนาคารอื่น ๆ ไม่รู้ว่าเป็นที่เดียวกันหรือไม่ จึงแยกทุกบัญชี */

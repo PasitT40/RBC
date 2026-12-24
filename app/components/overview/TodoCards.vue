@@ -64,7 +64,7 @@ const dueBadge = ({ record, due }: (typeof reserved.value)[number]) => {
       <p v-else-if="isPendingTruncated">มีรายการมากเกินกว่าที่โหลดได้ครบ จึงไม่แสดงยอดรวม</p>
       <p v-else-if="pendingItems.length">รวม <b class="rbc-num">{{ formatMoney(pendingTotal) }} บาท</b> จากบัตรเครดิตและ COD ยืนยันเมื่อเห็นเงินเข้าบัญชี</p>
       <p v-else>ไม่มี</p>
-      <NuxtLink class="task__go" :to="{ path: '/report', query: { tab: 'money' } }">ดูรายการรอเงินเข้า<v-icon icon="mdi-chevron-right" size="18" /></NuxtLink>
+      <NuxtLink class="task__go" :to="{ path: '/report', query: { tab: 'money' }, hash: '#pending' }">ดูรายการรอเงินเข้า<v-icon icon="mdi-chevron-right" size="18" /></NuxtLink>
     </section>
     <section class="rbc-card task">
       <h3 class="task__head"><span class="task__count rbc-num">{{ aged.length }}</span><span class="task__name">ค้างเกิน {{ LONG_STOCK_DAYS }} วัน</span></h3>

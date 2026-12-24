@@ -108,6 +108,16 @@ const onSaved = () => {
   emit("changed");
 };
 
+// มาจากการ์ดภาพรวม เลื่อนหลังส่วนที่อยู่เหนือรายการโหลดครบ ไม่อย่างนั้นรายการจะถูกดันลงไปอีก
+const route = useRoute();
+let isScrollDue = route.hash === "#pending";
+watch(() => [props.bankAccounts.status.value, props.pending.status.value, status.value], async (states) => {
+  if (!isScrollDue || states.includes("loading")) return;
+  isScrollDue = false;
+  await nextTick();
+  document.getElementById("pending")?.scrollIntoView({ block: "start" });
+}, { immediate: true, flush: "post" });
+
 /* ---------- CSV ---------- */
 const exportCsv = () => {
   const range = props.range;
@@ -171,8 +181,6 @@ const exportCsv = () => {
       </div>
     </dl>
 
-    <PendingPaymentsCard ref="pendingCard" :pending="pending" :accounts="accounts" @confirm="(items) => depositDialog?.open(items)" />
-
     <section v-if="range" class="rbc-card">
       <div class="rbc-card__head head"><h2 class="rbc-card__title">เงินเข้าแต่ละบัญชี</h2><span class="rbc-hint rbc-num head__right">{{ periodText }} · ตามวันที่เงินเข้า</span></div>
       <div v-if="status === 'loading'" class="rbc-card__body rbc-stack" aria-busy="true"><div v-for="size in [95, 85, 90]" :key="size" class="rbc-sk" :style="{ width: `${size}%`, height: '20px' }" /></div>
@@ -216,6 +224,8 @@ const exportCsv = () => {
       </template>
     </section>
 
+    <PendingPaymentsCard id="pending" ref="pendingCard" class="pending" :pending="pending" :accounts="accounts" @confirm="(items) => depositDialog?.open(items)" />
+
     <ReportingCard :accounts="accounts" :version="reportingVersion" />
     <DepositDialog ref="depositDialog" :bank-accounts="bankAccounts" @saved="onSaved" @reload="refresh" />
   </div>
@@ -224,6 +234,7 @@ const exportCsv = () => {
 <style scoped>
 .money { display: grid; gap: 14px; }
 .money > * { min-width: 0; }
+.pending { scroll-margin-top: 88px; }
 .figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; }
 .figure { min-width: 0; padding: 18px 20px; border-left: 1px solid var(--rbc-line); }
 .figure:first-child { border-left: 0; }

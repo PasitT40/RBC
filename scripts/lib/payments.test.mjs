@@ -560,6 +560,17 @@ test("the reporting level warns at 80% of either condition", () => {
   for (const figure of ["3,000", "400", "2,000,000"]) assert.ok(pay.REPORTING_COPY.rule.includes(figure));
 });
 
+test("the yearly summary says what is left for either limit", () => {
+  assert.equal(pay.describeReporting(0, 0), "");
+  assert.equal(pay.describeReporting(49, 1_633_100), "เหลืออีก 351 ครั้งและ 366,900 บาทถึงเกณฑ์");
+  assert.equal(pay.describeReporting(412, 1_684_300), "ครบ 400 ครั้งแล้ว เหลืออีก 315,700 บาทถึงเกณฑ์");
+  assert.equal(pay.describeReporting(400, 1_999_999.5), "ครบ 400 ครั้งแล้ว เหลืออีก 1 บาทถึงเกณฑ์");
+  assert.equal(pay.describeReporting(399, 2_000_000), "ครบ 2,000,000 บาทแล้ว เหลืออีก 1 ครั้งถึงเกณฑ์");
+  assert.equal(pay.describeReporting(2400, 500_000), "ครบ 400 ครั้งแล้ว เหลืออีก 1,500,000 บาทถึงเกณฑ์ หรืออีก 600 ครั้งครบ 3,000 ครั้ง");
+  assert.equal(pay.describeReporting(400, 2_000_000), "ครบทั้ง 400 ครั้งและ 2,000,000 บาทแล้ว");
+  assert.equal(pay.describeReporting(3000, 10), "ครบ 3,000 ครั้งแล้ว ถึงเกณฑ์จากจำนวนครั้งอย่างเดียว");
+});
+
 test("a single payment follows the price and the last one takes the rest", () => {
   const single = [form.newPaymentRow()];
   assert.deepEqual(form.calcPayments(single, 24999.99), { amounts: [24999.99], total: 24999.99, difference: 0 });
