@@ -12,6 +12,7 @@ Project: Camera Marketplace Backoffice / Public Catalog
 - `owners`
 - `orders`
 - `reservations`
+- `bank_accounts` (cannot be deleted; full account numbers are never stored)
 - `dashboard_stats`
 - `dashboard_brand_stats`
 - `stats_ledger`
@@ -25,6 +26,7 @@ Project: Camera Marketplace Backoffice / Public Catalog
 - `products`
 - `orders`
 - `reservations`
+- `bank_accounts`
 - `dashboard_stats`
 - `dashboard_brand_stats`
 - `stats_ledger`
@@ -45,7 +47,7 @@ Expected write path:
 ## Public catalog boundary
 - The current backoffice should not be treated as a public-read surface.
 - Public catalog reads should move through server routes or another controlled backend layer before any direct browser access is considered.
-- Until that read contract exists, keep product, category, brand, order, dashboard, ledger, and counter Firestore documents private to owners in Security Rules.
+- Until that read contract exists, keep product, category, brand, order, bank account, dashboard, ledger, and counter Firestore documents private to owners in Security Rules.
 
 ## Important operational note
 - `storage.rules` do not depend on a Firestore database id anymore.

@@ -201,6 +201,7 @@ Semantics:
 - created_at
 - updated_at
 - product_snapshot
+- payments, payment_months, has_pending_payment, payments_rev (optional; written together or not at all)
 
 `product_snapshot` should include at least:
 - sku
@@ -216,6 +217,34 @@ Semantics:
 - `sold_at` should represent the effective sale date selected by the operator
 - `sold_yyyymm` should be derived from `sold_at`
 - cancelled orders are retained for audit history
+
+Payments (`payments[]`, at most 10 per order, adding up to `sold_price`):
+- id: unique within the order
+- method: `TRANSFER | CREDIT_CARD | COD | CASH` (independent of `sold_channel`)
+- amount: baht before the fee
+- fee: baht, 0 when none was entered; never taken out of `profit`
+- account_id and account (a copy of the account's bank, name, last4, holder name and type): both `null` for cash, or when no account was chosen
+- received_date: `YYYY-MM-DD` shop local day, `null` while the money has not arrived; may be before `sold_at`
+- bank_deposit_id: the same value on every payment that arrived as one bank credit, across orders. Not a reservation deposit
+
+Payment semantics:
+- an order without these fields has no payment details recorded; `[]` is a sale for 0 baht
+- `payment_months` (distinct received months) and `has_pending_payment` are derived for queries; always write through `app/utils/payments.ts`
+- `payments_rev` starts at 1 and grows with every payment edit; edits compare it, because `updated_at` also changes on a cost edit
+- cash is always received, with no account and no fee
+- payments never change `sold_price`, `profit`, `dashboard_stats`, `dashboard_brand_stats` or `stats_ledger`, and are never copied to `products`
+- payments stay on a cancelled order; totals leave them out and report them separately
+
+### bank_accounts
+`bank_accounts/{autoId}` (owner only)
+- bank (code list in `firestore.rules`), name, last4 (or `null`), holder_name
+- holder_type: `PERSONAL | COMPANY`
+- is_active, order, created_at, updated_at
+
+Rules:
+- never store the full account number
+- `bank` and `holder_type` cannot change after creation, because past payments are grouped by the current account
+- accounts cannot be deleted; set `is_active = false`
 
 ### reservations
 Path:
@@ -299,6 +328,11 @@ Semantics:
   default backoffice list returns non-deleted products ordered by latest creation or update as needed by the UI
 - Monthly report:
   `orders where status == "CONFIRMED" and sold_yyyymm == "YYYY-MM"`
+- Money received (1 to 12 months):
+  `orders where payment_months array-contains-any [...]`, then filter `status` and each payment's `received_date` in the client
+- Money not received yet:
+  `orders where status == "CONFIRMED" and has_pending_payment == true`
+- The two payment queries use automatic indexes. Adding `orderBy` or a range to them would need a composite index
 
 ### Frontend product visibility
 Frontend product listing/detail pages must use all of the following:
@@ -476,6 +510,30 @@ Required effects:
 - `is_sellable = false`
 - `last_status_before_sold` stores the product status before sale
 - order stores `previous_product_status`
+- when payments are given they are validated first and stored on the new order; when they are left out, no payment field is written
+
+### saveOrderPayments
+Type:
+- Transaction only
+
+Steps:
+1. read order; refuse if it is not `CONFIRMED` or `payments_rev` differs from what the user saw
+2. validate the payments against the stored `sold_price`
+3. update only the payment fields and `updated_at`
+
+Changing the date or account of a payment takes it out of its shared bank deposit.
+
+### confirmBankDeposit
+Type:
+- Transaction only, at most 50 orders, all or nothing
+
+Steps:
+1. read every order
+2. if this `bank_deposit_id` is already saved with the same values, change nothing
+3. refuse if any order is not `CONFIRMED`, was edited, or a chosen payment is cash or already received elsewhere
+4. set one account, date and `bank_deposit_id`, and split the total fee by amount
+
+To correct a saved deposit, call it again with the same id and every member whose sale is still confirmed.
 
 ### undoSale
 Type:
