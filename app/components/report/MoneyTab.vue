@@ -89,7 +89,7 @@ const figures = computed(() => {
     { label: "เงินเข้าบัญชี (สุทธิ)", value: isReady ? totals.value.net : null, unit: "บาท", note: "หลังหักค่าธรรมเนียม" },
     { label: "จำนวนครั้งที่เงินเข้า", value: isReady ? totals.value.credits : null, unit: "ครั้ง", note: "เงินก้อนเดียวนับ 1 ครั้ง" },
     { label: "ค่าธรรมเนียม", value: isReady ? totals.value.fee : null, unit: "บาท", note: "ไม่หักจากกำไร" },
-    { label: "รอเงินเข้า", value: isPendingKnown.value ? props.pending.total.value : null, unit: "บาท", note: isPendingKnown.value ? `${formatMoney(count)} รายการ · ทุกช่วงเวลา` : "ทุกช่วงเวลา", tone: isPendingKnown.value && count ? "rbc-text-warn" : "" },
+    { label: "รอเงินเข้า", value: isPendingKnown.value ? props.pending.total.value : null, unit: "บาท", note: isPendingKnown.value ? `${formatMoney(count)} รายการ · ทุกช่วงเวลา` : "ทุกช่วงเวลา", tone: isPendingKnown.value && count ? "rbc-text-warn" : "", hasList: count > 0 },
   ];
 });
 const orDash = (value: number) => (value ? formatMoney(value) : "–");
@@ -106,6 +106,12 @@ const onSaved = () => {
   pendingCard.value?.clear();
   refresh();
   emit("changed");
+};
+
+const goToPending = () => {
+  const card = document.getElementById("pending");
+  card?.scrollIntoView({ block: "start" });
+  card?.focus({ preventScroll: true });
 };
 
 // มาจากการ์ดภาพรวม เลื่อนหลังส่วนที่อยู่เหนือรายการโหลดครบ ไม่อย่างนั้นรายการจะถูกดันลงไปอีก
@@ -178,6 +184,7 @@ const exportCsv = () => {
         <dt>{{ figure.label }}</dt>
         <dd :class="['figure__value rbc-num', figure.tone]">{{ formatMoney(figure.value) }} <small>{{ figure.unit }}</small></dd>
         <dd class="figure__note rbc-num">{{ figure.note }}</dd>
+        <dd v-if="figure.hasList"><button type="button" class="rbc-link figure__go" @click="goToPending">ดูรายการ ›</button></dd>
       </div>
     </dl>
 
@@ -189,7 +196,7 @@ const exportCsv = () => {
       <template v-else>
         <div class="rbc-tablewrap desktop">
           <table class="rbc-t">
-            <thead><tr><th scope="col">บัญชี</th><th scope="col" class="rbc-r">เข้าสุทธิ (บาท)</th><th scope="col" class="rbc-r">จำนวนครั้ง</th><th scope="col" class="rbc-r">ค่าธรรมเนียม</th><th v-if="isPendingKnown" scope="col" class="rbc-r">รอเข้า (บาท)</th></tr></thead>
+            <thead><tr><th scope="col">บัญชี</th><th scope="col" class="rbc-r">เข้าสุทธิ (บาท)</th><th scope="col" class="rbc-r">จำนวนครั้ง</th><th scope="col" class="rbc-r">ค่าธรรมเนียม</th><th v-if="isPendingKnown" scope="col" class="rbc-r">รอเงินเข้า (บาท)</th></tr></thead>
             <tbody>
               <tr v-for="row in rows" :key="row.id">
                 <td><div class="strong rbc-num">{{ accountLabel(row.account) }} <span v-if="row.isClosed" class="rbc-badge rbc-badge--del">ปิดใช้แล้ว</span></div><div class="minor">{{ bankAndHolder(row.account) }}</div></td>
@@ -210,13 +217,13 @@ const exportCsv = () => {
           <li v-for="row in rows" :key="row.id">
             <span class="strong rbc-num">{{ accountLabel(row.account) }} <span v-if="row.isClosed" class="rbc-badge rbc-badge--del">ปิดใช้แล้ว</span></span><b class="rbc-num right">{{ orDash(row.net) }}</b>
             <span class="minor rbc-num">{{ BANK_LABELS[row.account.bank] }} · {{ row.credits }} ครั้ง<template v-if="row.fee"> · ค่าธรรมเนียม {{ formatMoney(row.fee) }}</template></span>
-            <span v-if="isPendingKnown && row.pending" class="minor rbc-num right rbc-text-warn strong">รอเข้า {{ formatMoney(row.pending) }}</span>
+            <span v-if="isPendingKnown && row.pending" class="minor rbc-num right rbc-text-warn strong">รอเงินเข้า {{ formatMoney(row.pending) }}</span>
           </li>
           <li class="phone__total"><span class="strong">รวมเข้าบัญชี</span><b class="rbc-num right">{{ orDash(totals.net) }}</b><span class="minor rbc-num">{{ formatMoney(totals.credits) }} ครั้ง · ค่าธรรมเนียม {{ formatMoney(totals.fee) }}</span></li>
           <li v-for="row in others" :key="row.name">
             <span class="strong">{{ row.name }}</span><b class="rbc-num right">{{ orDash(row.net) }}</b>
             <span class="minor rbc-num">{{ row.text }} · {{ row.credits }} ครั้ง</span>
-            <span v-if="isPendingKnown && row.pending" class="minor rbc-num right rbc-text-warn strong">รอเข้า {{ formatMoney(row.pending) }}</span>
+            <span v-if="isPendingKnown && row.pending" class="minor rbc-num right rbc-text-warn strong">รอเงินเข้า {{ formatMoney(row.pending) }}</span>
           </li>
         </ul>
         <div v-if="cancelled.count" class="cancelled"><v-icon icon="mdi-information-outline" size="18" /><span>การขายที่ยกเลิกแล้วแต่เคยรับเงิน <b class="rbc-num">{{ cancelled.count }} รายการ {{ formatMoney(cancelled.amount) }} บาท</b> ไม่รวมในยอดข้างบน</span></div>
@@ -224,7 +231,7 @@ const exportCsv = () => {
       </template>
     </section>
 
-    <PendingPaymentsCard id="pending" ref="pendingCard" class="pending" :pending="pending" :accounts="accounts" @confirm="(items) => depositDialog?.open(items)" />
+    <PendingPaymentsCard id="pending" ref="pendingCard" class="pending" tabindex="-1" :pending="pending" :accounts="accounts" @confirm="(items) => depositDialog?.open(items)" />
 
     <ReportingCard :accounts="accounts" :version="reportingVersion" />
     <DepositDialog ref="depositDialog" :bank-accounts="bankAccounts" @saved="onSaved" @reload="refresh" />
@@ -234,15 +241,18 @@ const exportCsv = () => {
 <style scoped>
 .money { display: grid; gap: 14px; }
 .money > * { min-width: 0; }
-.pending { scroll-margin-top: 88px; }
+.pending { scroll-margin-top: 88px; outline: none; }
 .figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; }
-.figure { min-width: 0; padding: 18px 20px; border-left: 1px solid var(--rbc-line); }
+.figure { position: relative; min-width: 0; padding: 18px 20px; border-left: 1px solid var(--rbc-line); }
 .figure:first-child { border-left: 0; }
 .figure dt { font-size: 13px; font-weight: 500; color: var(--rbc-ink-2); }
 .figure dd { margin: 0; }
 .figure__value { font-size: 28px; font-weight: 600; line-height: 1.3; white-space: nowrap; }
 .figure__value small { font-size: 14px; font-weight: 500; color: var(--rbc-ink-2); }
 .figure .figure__note { margin-top: 4px; font-size: 13px; line-height: 1.5; color: var(--rbc-ink-3); }
+/* กดได้ทั้งช่อง */
+.figure__go { min-height: 0; margin-top: 2px; font-size: 13px; }
+.figure__go::after { position: absolute; inset: 0; content: ""; }
 .head__right { margin-left: auto; text-align: right; }
 .strong { font-weight: 600; }
 .minor { font-size: 12.5px; color: var(--rbc-ink-3); }

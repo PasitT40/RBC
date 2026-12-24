@@ -379,7 +379,7 @@ onMounted(() => {
 
     <div class="rbc-tabs tabs" role="group" aria-label="ส่วนของรายงาน">
       <button type="button" class="rbc-tab" :aria-pressed="!isMoneyTab" @click="chooseTab(false)">ยอดขาย</button>
-      <button type="button" class="rbc-tab" :aria-pressed="isMoneyTab" @click="chooseTab(true)">เงินเข้าบัญชี<span v-if="pending.status.value === 'ready' && !pending.isTruncated.value && pending.items.value.length" class="rbc-badge rbc-badge--warn rbc-badge--plain rbc-num">รอเข้า {{ formatMoney(pending.items.value.length) }}</span></button>
+      <button type="button" class="rbc-tab" :aria-pressed="isMoneyTab" @click="chooseTab(true)">เงินเข้าบัญชี<span v-if="pending.status.value === 'ready' && !pending.isTruncated.value && pending.items.value.length" class="rbc-badge rbc-badge--warn rbc-badge--plain rbc-num">รอเงินเข้า {{ formatMoney(pending.items.value.length) }}</span></button>
     </div>
 
     <div class="filters">

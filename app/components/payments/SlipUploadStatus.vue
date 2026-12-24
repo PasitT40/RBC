@@ -8,7 +8,7 @@ defineProps<{ upload: SlipUpload; text: string; safeText?: string }>();
 
 <template>
   <div class="rbc-stack">
-    <UiNotice icon="mdi-check"><b>{{ text }}</b><template v-if="upload.status.value === 'failed' && safeText">{{ ` ${safeText}` }}</template></UiNotice>
+    <UiNotice icon="mdi-check"><b>{{ text }}</b><div v-if="upload.status.value === 'failed' && safeText">{{ safeText }}</div></UiNotice>
     <UiNotice v-if="upload.status.value === 'failed'" tone="warn">
       อัปโหลดสลิปไม่สำเร็จ {{ upload.items.value.length }} รูป {{ upload.reason.value || "ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง" }} หรือแนบทีหลังได้ที่ รายงาน › ยอดขาย › รับเงิน
     </UiNotice>

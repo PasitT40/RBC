@@ -134,11 +134,11 @@ const totalTone = computed(() => (price.value !== undefined && !amounts.value.di
       <template v-else>
         <div v-for="(row, index) in rows" :key="row.id" class="part">
           <div class="part__head">
-            <span>{{ isSplit ? `ก้อนที่ ${index + 1}` : "รับเงินก้อนเดียว" }}</span>
+            <span>{{ isSplit ? `ก้อนที่ ${index + 1}` : "รายละเอียดรับเงิน" }}</span>
             <span v-if="row.tag && isSplit" class="rbc-badge rbc-badge--plain rbc-badge--hold">{{ row.tag }}</span>
             <UiButton v-if="isSplit" class="part__delete" variant="ghost" size="sm" icon-only icon="mdi-trash-can-outline" :aria-label="`ลบก้อนที่ ${index + 1}`" @click="remove(row)" />
           </div>
-          <MethodPicker :model-value="row.method" :label="`วิธีรับเงิน ก้อนที่ ${index + 1}`" :disabled-methods="depositOf(row) ? ['CASH'] : []" @update:model-value="setMethod(row, $event)" />
+          <MethodPicker :model-value="row.method" :label="isSplit ? `วิธีรับเงิน ก้อนที่ ${index + 1}` : 'วิธีรับเงิน'" :disabled-methods="depositOf(row) ? ['CASH'] : []" @update:model-value="setMethod(row, $event)" />
           <div class="part__grid">
             <UiField v-slot="{ id }" class="part__full" label="เข้าบัญชี">
               <AccountSelect :id="id" :row="row" :bank-accounts="bankAccounts" :model-value="accountIdOf(row)" :disabled="Boolean(depositOf(row))" @update:model-value="row.accountId = $event" />
@@ -172,7 +172,7 @@ const totalTone = computed(() => (price.value !== undefined && !amounts.value.di
             <SlipRow v-if="row.method !== 'CASH' || row.savedSlip" class="part__full" :row="row" @pick="pickSlip(row, $event)" @remove="removeSlip(row)" @keep="row.removesSlip = false" @view="viewer?.open(row)" />
           </div>
         </div>
-        <UiButton data-add class="pay__add" variant="accent" size="sm" icon="mdi-plus" :disabled="!canAdd" @click="add">แบ่งจ่ายอีกก้อน</UiButton>
+        <UiButton data-add class="pay__add" variant="accent" size="sm" icon="mdi-plus" :disabled="!canAdd" @click="add">{{ isSplit ? "แบ่งจ่ายอีกก้อน" : "แบ่งจ่าย" }}</UiButton>
         <div v-if="!canAdd" class="rbc-hint">แบ่งจ่ายได้ไม่เกิน {{ MAX_PAYMENTS_PER_ORDER }} ก้อน</div>
         <div :class="['pay__total rbc-num', `pay__total--${totalTone}`]" :role="totalTone === 'err' ? 'alert' : 'status'" :data-pay-error="totalTone === 'err' || undefined" tabindex="-1">
           <v-icon :icon="totalTone === 'ok' ? 'mdi-check' : totalTone === 'err' ? 'mdi-alert-circle-outline' : 'mdi-alert-outline'" size="18" />
