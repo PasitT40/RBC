@@ -539,6 +539,8 @@ A removed payment takes its slip file with it. When the answer is lost, the file
 
 The SDK can run the transaction again after its commit went through. If the order is exactly one `payments_rev` ahead and its
 payments equal the ones being saved, field by field, the save counts as done and nothing is written.
+The ones being saved are rebuilt from `previous`, the payments the user saw when the form opened, never from the stored order:
+a slip added on another device in the meantime must stay a conflict.
 
 ### savePaymentSlips
 Runs after `confirmSale`, never inside it, so a failed upload cannot stop a sale.

@@ -195,6 +195,7 @@ export type SaveOrderPaymentsInput = {
   orderId: string;
   expectedRev: number; // order.payments_rev ?? 0 as shown to the user
   payments: OrderPaymentInput[];
+  previous: OrderPayment[]; // order.payments ?? [] as shown to the user; only used to recognise a save that already went through
 };
 
 export type SavePaymentSlipsInput = {

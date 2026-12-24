@@ -822,7 +822,7 @@ test("the SDK running a payment save again after its commit is still one success
   await sell("a", [row({ amount: 400 }), row({ id: "p2", amount: 600 })]);
   await saveSlips("a", 1, [{ paymentId: "p1", file: slip() }, { paymentId: "p2", file: slip() }]);
   const [kept] = slipPaths("a");
-  const merged = { orderId: "o-a", expectedRev: 2, payments: [row()] };
+  const merged = { orderId: "o-a", expectedRev: 2, payments: [row()], previous: db.read("orders/o-a").payments };
   db.hooks.rerunAfterCommit = true;
   const fields = await orders.saveOrderPayments(merged);
   assert.deepEqual([fields.payments_rev, fields.payments.length, fields.payments[0].slip_path], [3, 1, kept]);
@@ -859,6 +859,23 @@ test("another device's save one revision ahead is still a conflict", async () =>
     const before = db.read("orders/o-a");
     await assert.rejects(orders.saveOrderPayments(mine), /Payments have changed/, name);
     assert.deepEqual(db.read("orders/o-a"), before, name);
+  }
+});
+
+test("a payment form left open never takes over a slip saved on another device", async () => {
+  for (const before of [[], [slip()]]) {
+    db.reset();
+    files.files.clear();
+    newProduct("a");
+    await sell("a", [row()]);
+    if (before.length) await saveSlips("a", 1, [{ paymentId: "p1", file: before[0] }]);
+    const opened = db.read("orders/o-a");
+    await saveSlips("a", opened.payments_rev, [{ paymentId: "p1", file: slip() }]);
+    const theirs = slipPaths("a");
+    // The payments themselves are unchanged, so only the slip tells the two saves apart.
+    const mine = { orderId: "o-a", expectedRev: opened.payments_rev, payments: [row()], previous: opened.payments };
+    await assert.rejects(orders.saveOrderPayments(mine), /Payments have changed/);
+    assert.deepEqual([slipPaths("a"), stored()], [theirs, theirs]);
   }
 });
 

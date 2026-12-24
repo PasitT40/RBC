@@ -163,7 +163,7 @@ const save = async () => {
     if (!payments.validate()) return;
     const received = payments.toInputs();
     const slips = payments.slipChanges();
-    const fields = await saveOrderPayments({ orderId: target.id, expectedRev: target.payments_rev ?? 0, payments: received });
+    const fields = await saveOrderPayments({ orderId: target.id, expectedRev: target.payments_rev ?? 0, payments: received, previous: target.payments ?? [] });
     payments.remember(received);
     publish(fields);
 

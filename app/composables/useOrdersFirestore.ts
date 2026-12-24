@@ -328,17 +328,18 @@ export function useOrdersFirestore() {
       const order = oSnap.data() as OrderRecord;
       if (order.status !== "CONFIRMED") throw new Error("Order is not confirmed");
       const rev = order.payments_rev ?? 0;
-      const build = (nextRev: number) => buildPaymentFields({
-        payments: input.payments, soldPrice: Number(order.sold_price ?? 0), rev: nextRev, previous: order.payments,
+      const build = (nextRev: number, previous: OrderPayment[] | undefined) => buildPaymentFields({
+        payments: input.payments, soldPrice: Number(order.sold_price ?? 0), rev: nextRev, previous,
       });
-      // The SDK runs this again when the commit went through but its answer was lost.
+      // The SDK runs this again when the commit went through but its answer was lost. Built from what the user saw:
+      // built from the stored payments, a slip added on another device would look like part of this save.
       if (rev === input.expectedRev + 1) {
-        const saved = build(rev);
+        const saved = build(rev, input.previous);
         if (arePaymentsEqual(saved.payments, order.payments)) return saved;
       }
       if (rev !== input.expectedRev) throw new Error("Payments have changed");
 
-      const next = build(rev + 1);
+      const next = build(rev + 1, order.payments);
       tx.update(oRef, { ...next, updated_at: serverTimestamp() });
       const kept = listSlipPaths(next.payments);
       removedSlips = listSlipPaths(order.payments).filter((path) => !kept.includes(path));
