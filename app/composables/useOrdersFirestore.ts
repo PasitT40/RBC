@@ -1,9 +1,9 @@
 import { Timestamp, collection, doc, getDocFromServer, getDocs, increment, limit, orderBy, query, runTransaction, serverTimestamp, startAfter, where, type QueryConstraint } from "firebase/firestore";
 import type {
-  ConfirmBankDepositInput, ConfirmSaleInput, OrderPayment, OrderRecord, OrderStatus, PageCursor, PageResult, PaymentOrdersResult,
+  ConfirmBankDepositInput, ConfirmSaleInput, DeleteCancelledSlipInput, OrderPayment, OrderRecord, OrderStatus, PageCursor, PageResult, PaymentOrdersResult,
   ProductRecord, ProductStatus, ReportPageInput, SaveOrderPaymentsInput, SavePaymentSlipsInput,
 } from "./firestore/types";
-import { cleanupPaymentSlips, deletePaymentSlips, readPaymentSlip, uploadPaymentSlip } from "./firestore/media";
+import { cleanupPaymentSlips, deletePaymentSlip, deletePaymentSlips, readPaymentSlip, uploadPaymentSlip } from "./firestore/media";
 import { assertSellableProduct, getProductStatus } from "./firestore/products";
 import { cleanupReservation } from "./firestore/reservations";
 import { globalRef, monthKey, normalizeDashboardPeriod } from "./firestore/utils";
@@ -369,7 +369,7 @@ export function useOrdersFirestore() {
   /**
    * Adds, replaces or removes slips of payments that are already saved. All slips change, or none.
    * Runs after confirmSale, so a failed upload can never stop a sale.
-   * A cancelled sale keeps its slips; they can be removed, but no new one can be added.
+   * A cancelled sale keeps its slips: none can be added, and deleteCancelledSlip removes them.
    */
   const savePaymentSlips = async ({ orderId, expectedRev, slips }: SavePaymentSlipsInput) => {
     if (!orderId || !slips.length || new Set(slips.map((slip) => slip.paymentId)).size !== slips.length) throw new Error("Invalid payment id");
@@ -400,7 +400,7 @@ export function useOrdersFirestore() {
         return payment && (payment.slip_path ?? null) === pathByPayment.get(paymentId);
       });
       if (isSaved) return derivePaymentFields(current, rev);
-      if (order.status !== "CONFIRMED" && uploaded.length) throw new Error("Order is not confirmed");
+      if (order.status !== "CONFIRMED") throw new Error("Order is not confirmed");
       if (rev !== expectedRev || slips.some(({ paymentId }) => !current.some(({ id }) => id === paymentId))) throw new Error("Payments have changed");
 
       const next = derivePaymentFields(current.map((payment) => (pathByPayment.has(payment.id)
@@ -416,6 +416,36 @@ export function useOrdersFirestore() {
       throw error;
     });
     await deletePaymentSlips($storage, replaced);
+    await cleanupPaymentSlips($storage, orderId, listSlipPaths(fields.payments));
+    return fields;
+  };
+
+  /**
+   * The file goes first, because a cancelled sale has no later save that could clean it up. The path stays until the
+   * file is gone, so after any failure the owner still sees the slip and can press again.
+   */
+  const deleteCancelledSlip = async ({ orderId, paymentId, path }: DeleteCancelledSlipInput) => {
+    const check = (order: OrderRecord) => {
+      const payment = order.payments?.find(({ id }) => id === paymentId);
+      if (order.status !== "CANCELLED" || !payment || (payment.slip_path && payment.slip_path !== path)) throw new Error("Payments have changed");
+      return Boolean(payment.slip_path);
+    };
+    check(await getOrder(orderId));
+    await deletePaymentSlip($storage, path);
+
+    const fields = await runTransaction($db, async (tx) => {
+      const oRef = doc($db, "orders", orderId);
+      const oSnap = await tx.get(oRef);
+      if (!oSnap.exists()) throw new Error("Order not found");
+      const order = oSnap.data() as OrderRecord;
+      const rev = order.payments_rev ?? 0;
+      const current = order.payments ?? [];
+      // Cleared by an earlier try whose answer was lost.
+      if (!check(order)) return derivePaymentFields(current, rev);
+      const next = derivePaymentFields(current.map((payment) => (payment.id === paymentId ? { ...payment, slip_path: null } : payment)), rev + 1);
+      tx.update(oRef, { ...next, updated_at: serverTimestamp() });
+      return next;
+    });
     await cleanupPaymentSlips($storage, orderId, listSlipPaths(fields.payments));
     return fields;
   };
@@ -484,6 +514,7 @@ export function useOrdersFirestore() {
     saveOrderPayments: (input: SaveOrderPaymentsInput) => track(() => saveOrderPayments(input), "กำลังบันทึกการรับเงิน..."),
     // Not blocking: an upload on a weak connection can take minutes, and the sale is already saved.
     savePaymentSlips: (input: SavePaymentSlipsInput) => track(() => savePaymentSlips(input), "กำลังบันทึกสลิป...", { blocking: false }),
+    deleteCancelledSlip: (input: DeleteCancelledSlipInput) => track(() => deleteCancelledSlip(input), "กำลังลบสลิป...", { blocking: false }),
     readPaymentSlip: (path: string) => track(() => readPaymentSlip($storage, path), "กำลังเปิดสลิป...", { blocking: false }),
     confirmBankDeposit: (input: ConfirmBankDepositInput) => track(() => confirmBankDeposit(input), "กำลังยืนยันเงินเข้า..."),
     getReportPage: (input?: ReportPageInput) => track(() => getReportPage(input), "กำลังโหลดรายงาน...", { blocking: false }),

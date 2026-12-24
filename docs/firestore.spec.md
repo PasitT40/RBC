@@ -235,8 +235,8 @@ Payment semantics:
 - cash is always received, with no account and no fee
 - payments never change `sold_price`, `profit`, `dashboard_stats`, `dashboard_brand_stats` or `stats_ledger`, and are never copied to `products`
 - payments stay on a cancelled order; totals leave them out and report them separately
-- slips stay with a cancelled order too; they can be removed there, but not added. The report lists cancelled orders with `status == "CANCELLED"` alone (no composite index) and drops those without payments in the browser, so a slip on money that never arrived is found too
-- an open form is saved only on top of the `payments_rev` it was filled from. After its own shared-deposit correction it takes over the new number only when that is exactly one higher
+- slips stay with a cancelled order too; none can be added, and only `deleteCancelledSlip` removes them. The report lists cancelled orders with `status == "CANCELLED"` alone (no composite index) and drops those without payments in the browser, so a slip on money that never arrived is found too
+- an open form is saved only on top of the `payments_rev` it was filled from. After its own shared-deposit correction it takes over the new number only when that is at most one higher and nothing changed except the account, date and fee of that deposit
 - the text copied for a customer (`app/utils/saleSummary.ts`) names each field it uses; cost, profit, fee, account, slip and reservation details never go into it
 
 ### bank_accounts
@@ -545,11 +545,19 @@ Runs after `confirmSale`, never inside it, so a failed upload cannot stop a sale
 
 Steps:
 1. upload the new images; if one fails, delete the others and change nothing
-2. in a transaction: refuse if `payments_rev` differs, or if a slip is being added to a cancelled order; then update `slip_path`
+2. in a transaction: refuse if `payments_rev` differs, or if the order is not `CONFIRMED`; then update `slip_path`
 3. delete replaced and removed files
 4. delete files of the same order that no payment uses and that are older than 24 hours
 
 If step 2 fails, the new uploads are deleted only after the server confirms that the order does not use them.
+
+### deleteCancelledSlip
+For cancelled sales only. No later save would clean up a leftover file, so the order of work is the reverse:
+1. check that the order is `CANCELLED` and still holds this slip, or no slip any more
+2. delete the file; one that is already gone counts as deleted; any other failure stops here and the path stays
+3. in a transaction: check again, set `slip_path` to null, add 1 to `payments_rev`
+
+Every step can be repeated, so pressing again after any failure finishes the job.
 
 ### confirmBankDeposit
 Type:

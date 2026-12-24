@@ -197,11 +197,20 @@ export const uploadPaymentSlip = async (storage: FirebaseStorage, orderId: strin
 /** Goes through the signed-in SDK. The page must revoke any object URL it makes from the result. */
 export const readPaymentSlip = (storage: FirebaseStorage, path: string): Promise<Blob> => getBlob(slipRef(storage, path), MAX_SLIP_BYTES);
 
+/** Throws when the file may still be there. A file that is already gone counts as deleted. */
+export const deletePaymentSlip = async (storage: FirebaseStorage, path: string): Promise<void> => {
+  try {
+    await deleteObject(slipRef(storage, path));
+  } catch (error) {
+    if ((error as { code?: unknown }).code !== "storage/object-not-found") throw error;
+  }
+};
+
 /** Runs after the order is saved, so it must never throw. */
 export const deletePaymentSlips = async (storage: FirebaseStorage, paths: string[]): Promise<void> => {
   await Promise.all(paths.map(async (path) => {
     try {
-      await deleteObject(slipRef(storage, path));
+      await deletePaymentSlip(storage, path);
     } catch (error) {
       console.warn("Could not delete payment slip:", error);
     }

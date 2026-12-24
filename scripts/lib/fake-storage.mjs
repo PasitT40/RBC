@@ -12,8 +12,10 @@ export const uploadBytes = async (target, file, metadata) => {
   return { ref: target };
 };
 export const deleteObject = async ({ fullPath }) => {
-  if (fail.delete) throw new Error("delete failed");
-  if (!files.delete(fullPath)) throw new Error("storage/object-not-found");
+  // "lost" = deleted, but the answer never came.
+  if (fail.delete === "lost") files.delete(fullPath);
+  if (fail.delete) throw Object.assign(new Error("delete failed"), { code: "storage/retry-limit-exceeded" });
+  if (!files.delete(fullPath)) throw Object.assign(new Error("not found"), { code: "storage/object-not-found" });
 };
 export const listAll = async ({ fullPath }) => ({
   items: [...files.keys()].filter((path) => path.startsWith(`${fullPath}/`)).map((path) => ref(null, path)),

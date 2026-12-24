@@ -511,6 +511,7 @@ test("payment edits and deposits keep slips, and a removed payment takes its sli
   assert.deepEqual([slipPaths("a"), stored()], [[first], [first]]);
 });
 
+const deleteCancelled = (id, path = slipPaths(id)[0]) => orders.deleteCancelledSlip({ orderId: `o-${id}`, paymentId: "p1", path });
 test("a cancelled sale keeps its slips: they can be removed, not added", async () => {
   newProduct("a");
   await sell("a", [row()]);
@@ -519,7 +520,8 @@ test("a cancelled sale keeps its slips: they can be removed, not added", async (
   assert.deepEqual(stored(), slipPaths("a"));
   await assert.rejects(saveSlips("a", 2, [{ paymentId: "p1", file: slip() }]), /Order is not confirmed/);
   assert.equal(stored().length, 1);
-  await saveSlips("a", 2, [{ paymentId: "p1", file: null }]);
+  await assert.rejects(saveSlips("a", 2, [{ paymentId: "p1", file: null }]), /Order is not confirmed/);
+  await deleteCancelled("a");
   assert.deepEqual([slipPaths("a"), stored(), db.read("orders/o-a").status], [[null], [], "CANCELLED"]);
 });
 
@@ -679,14 +681,23 @@ test("getOrder reads the saved order and refuses a missing one", async () => {
 /* ---------- compared with what was really saved ---------- */
 
 test("an open form only follows its own edit, never someone else's", () => {
-  const order = (payments_rev, status = "CONFIRMED") => ({ payments_rev, status });
-  assert.equal(form.checkFreshOrder(order(3), order(4), 1), "");
-  assert.equal(form.checkFreshOrder(order(3), order(5), 1), "changed");
-  assert.equal(form.checkFreshOrder(order(3), order(3), 0), "");
-  assert.equal(form.checkFreshOrder(order(3), order(4), 0), "changed");
-  assert.equal(form.checkFreshOrder(order(undefined), order(1), 1), "");
-  assert.equal(form.checkFreshOrder(order(3), undefined, 1), "changed");
-  assert.equal(form.checkFreshOrder(order(3), order(4, "CANCELLED"), 1), "cancelled");
+  const part = (over) => row({ bank_deposit_id: "D", slip_path: null, ...over });
+  const order = (payments_rev, payments = [part({ amount: 900 }), cash({ id: "c", amount: 100 })], status = "CONFIRMED") => ({ payments_rev, payments, status });
+  const old = order(3);
+  const corrected = [part({ amount: 900, fee: 7, account_id: "B", received_date: "2026-12-03" }), cash({ id: "c", amount: 100 })];
+  assert.equal(form.checkFreshOrder(old, order(3)), "");
+  assert.equal(form.checkFreshOrder(old, order(4)), "changed");
+  assert.equal(form.checkFreshOrder(old, order(3), "D"), "");
+  assert.equal(form.checkFreshOrder(old, order(4, corrected), "D"), "");
+  assert.equal(form.checkFreshOrder(old, order(5, corrected), "D"), "changed");
+  assert.equal(form.checkFreshOrder(old, order(4, corrected), "other"), "changed");
+  assert.equal(form.checkFreshOrder(old, undefined, "D"), "changed");
+  assert.equal(form.checkFreshOrder(old, order(4, corrected, "CANCELLED"), "D"), "cancelled");
+  // One revision ahead, but somebody else touched more than the credit.
+  for (const payments of [
+    [corrected[0]], [...corrected].reverse(), [{ ...corrected[0], amount: 800 }, { ...corrected[1], amount: 200 }], [{ ...corrected[0], slip_path: "payment_slips/x" }, corrected[1]],
+    [corrected[0], { ...corrected[1], received_date: "2026-12-04" }], [{ ...corrected[0], bank_deposit_id: null }, corrected[1]],
+  ]) assert.equal(form.checkFreshOrder(old, order(4, payments), "D"), "changed", JSON.stringify(payments));
 });
 
 const SENT = { price: 1000, soldAt: new Date(2026, 11, 24, 12), channel: "LINE", payments: [row({ amount: 400 }), row({ id: "p2", amount: 600 })], slips: [{ paymentId: "p1", file: slip() }, { paymentId: "p2", file: slip() }] };
@@ -772,9 +783,9 @@ test("an old tab cannot undo a split made elsewhere while correcting the shared 
   // Another device: 1,000 COD becomes 900 COD in the same credit and 100 cash.
   await orders.saveOrderPayments({ orderId: "o-a", expectedRev: 2, payments: [{ ...oldTab.payments[0], amount: 900 }, cash({ id: "cash", amount: 100, received_date: "2026-12-10" })] });
   const fresh = await orders.getOrder("o-a");
-  assert.equal(form.checkFreshOrder(oldTab, fresh, 0), "changed");
-  const { applied } = await orders.confirmBankDeposit(deposit([], { receivedDate: "2026-12-11", targets: [{ orderId: "o-a", expectedRev: 3, paymentIds: ["p1"] }, { orderId: "o-b", expectedRev: 2, paymentIds: ["p1"] }] }));
-  assert.equal(form.checkFreshOrder(oldTab, await orders.getOrder("o-a"), applied ? 1 : 0), "changed");
+  assert.equal(form.checkFreshOrder(oldTab, fresh), "changed");
+  await orders.confirmBankDeposit(deposit([], { receivedDate: "2026-12-11", targets: [{ orderId: "o-a", expectedRev: 3, paymentIds: ["p1"] }, { orderId: "o-b", expectedRev: 2, paymentIds: ["p1"] }] }));
+  assert.equal(form.checkFreshOrder(oldTab, await orders.getOrder("o-a"), "D"), "changed");
   await assert.rejects(orders.saveOrderPayments({ orderId: "o-a", expectedRev: oldTab.payments_rev, payments: oldTab.payments }), /Payments have changed/);
   assert.deepEqual((await orders.getOrder("o-a")).payments.map(({ method, amount }) => [method, amount]), [["COD", 900], ["CASH", 100]]);
 });
@@ -786,8 +797,7 @@ test("cancelled sales with a slip are found, even when no money arrived", async 
   const { items, truncated } = await orders.getCancelledPaymentOrders();
   assert.deepEqual([items.map(({ id }) => id), truncated], [["o-a", "o-b"], false]);
   assert.deepEqual(db.queries.at(-1).constraints.map(({ kind, field }) => [kind, field].filter(Boolean).join(" ")), ["where status", "limit"]);
-  const cancelledOrder = items[0];
-  await orders.savePaymentSlips({ orderId: "o-a", expectedRev: cancelledOrder.payments_rev, slips: [{ paymentId: "p1", file: null }] });
+  await deleteCancelled("a");
   assert.deepEqual(stored(), []);
 });
 
@@ -850,4 +860,65 @@ test("another device's save one revision ahead is still a conflict", async () =>
     await assert.rejects(orders.saveOrderPayments(mine), /Payments have changed/, name);
     assert.deepEqual(db.read("orders/o-a"), before, name);
   }
+});
+
+test("the slip of a cancelled sale stays reachable until its file is really gone", async () => {
+  newProduct("a");
+  await sell("a", [row()]);
+  await saveSlips("a", 1, [{ paymentId: "p1", file: slip() }]);
+  const [path] = slipPaths("a");
+  await assert.rejects(deleteCancelled("a"), /Payments have changed/); // an active sale goes another way
+  await orders.undoSale("o-a");
+
+  files.fail.delete = true;
+  await assert.rejects(deleteCancelled("a"), /delete failed/);
+  assert.deepEqual([slipPaths("a"), stored()], [[path], [path]]);
+
+  files.fail.delete = "lost";
+  await assert.rejects(deleteCancelled("a"), /delete failed/);
+  assert.deepEqual([slipPaths("a"), stored()], [[path], []]);
+
+  files.fail.delete = false;
+  db.hooks.beforeCommit = () => { throw new Error("connection lost"); };
+  await assert.rejects(deleteCancelled("a"), /connection lost/);
+  assert.deepEqual(slipPaths("a"), [path]);
+
+  db.hooks.afterCommit = () => { throw new Error("connection lost"); };
+  await assert.rejects(deleteCancelled("a", path), /connection lost/);
+  const fields = await deleteCancelled("a", path);
+  assert.deepEqual([fields.payments_rev, fields.payments[0].slip_path, slipPaths("a")], [3, null, [null]]);
+
+  // Running again after the commit is one success, and another path is refused.
+  newProduct("b");
+  await sell("b", [row()]);
+  await saveSlips("b", 1, [{ paymentId: "p1", file: slip() }]);
+  await orders.undoSale("o-b");
+  await assert.rejects(deleteCancelled("b", "payment_slips/o-b/1_x.jpg"), /Payments have changed/);
+  assert.deepEqual(stored(), slipPaths("b"));
+  db.hooks.rerunAfterCommit = true;
+  assert.equal((await deleteCancelled("b")).payments_rev, 3);
+});
+
+test("the second press after a lost answer is recognised when correcting a deposit", async () => {
+  for (const id of ["a", "b"]) { newProduct(id); await sell(id, [pending({ amount: 900 }), cash({ id: "c", amount: 100 })]); }
+  await orders.confirmBankDeposit(deposit(["a", "b"]));
+  const open = await orders.getOrder("o-a");
+  const again = deposit([], { receivedDate: "2026-12-11", totalFee: 30, targets: ["a", "b"].map((id) => ({ orderId: `o-${id}`, expectedRev: 2, paymentIds: ["p1"] })) });
+  db.hooks.afterCommit = () => { throw new Error("connection lost"); };
+  await assert.rejects(orders.confirmBankDeposit(again), /connection lost/);
+  assert.equal((await orders.confirmBankDeposit(again)).applied, false);
+  const fresh = await orders.getOrder("o-a");
+  assert.deepEqual([fresh.payments_rev, form.checkFreshOrder(open, fresh, "D")], [3, ""]);
+  // Another device's correction in between is a conflict.
+  await assert.rejects(orders.confirmBankDeposit({ ...again, totalFee: 40 }), /Payments have changed/);
+});
+
+test("the owner's second press after a lost answer saves payments once", async () => {
+  newProduct("a");
+  await sell("a", [row()]);
+  const edit = { orderId: "o-a", expectedRev: 1, payments: [row({ amount: 400, received_date: "2026-12-05" }), cash({ id: "c", amount: 600 })] };
+  db.hooks.afterCommit = () => { throw new Error("connection lost"); };
+  await assert.rejects(orders.saveOrderPayments(edit), /connection lost/);
+  assert.equal((await orders.saveOrderPayments(edit)).payments_rev, 2);
+  assert.equal(db.read("orders/o-a").payments_rev, 2);
 });

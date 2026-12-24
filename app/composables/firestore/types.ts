@@ -209,6 +209,12 @@ export type SavePaymentSlipsInput = {
   }[];
 };
 
+export type DeleteCancelledSlipInput = {
+  orderId: string;
+  paymentId: string;
+  path: string; // the slip the owner saw
+};
+
 export type ConfirmBankDepositInput = {
   bankDepositId: string; // create once per dialog, so that a retry is recognised
   accountId: string;

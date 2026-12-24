@@ -11,7 +11,7 @@ import { toLocalDate } from "~/utils/salesPeriod";
 /** การขายที่ยกเลิกแล้วไม่อยู่ในตารางไหน แต่สลิปมีข้อมูลลูกค้า ร้านจึงต้องเปิดดูและลบเองได้ */
 const props = defineProps<{ /** เฉพาะช่วงที่เลือก */ count: number; amount: number; accounts: BankAccountRecord[]; version: number }>();
 
-const { getCancelledPaymentOrders, savePaymentSlips } = useOrdersFirestore();
+const { deleteCancelledSlip, getCancelledPaymentOrders } = useOrdersFirestore();
 const toast = useAppToast();
 
 const orders = shallowRef<OrderRecord[]>([]);
@@ -52,6 +52,7 @@ const viewer = ref<InstanceType<typeof SlipViewer> | null>(null);
 const target = shallowRef<Line | null>(null);
 const isConfirming = ref(false);
 const isDeleting = ref(false);
+let hideLastError = () => {};
 const view = (line: Line) => {
   target.value = line;
   viewer.value?.open(rowFromPayment(line.payment));
@@ -62,15 +63,16 @@ const askRemove = (line: Line | null) => {
 };
 const remove = async () => {
   const line = target.value;
-  if (!line || isDeleting.value) return;
+  if (!line?.payment.slip_path || isDeleting.value) return;
+  hideLastError();
   isDeleting.value = true;
   try {
-    const fields = await savePaymentSlips({ orderId: line.order.id, expectedRev: line.order.payments_rev ?? 0, slips: [{ paymentId: line.payment.id, file: null }] });
+    const fields = await deleteCancelledSlip({ orderId: line.order.id, paymentId: line.payment.id, path: line.payment.slip_path });
     orders.value = orders.value.map((order) => (order.id === line.order.id ? { ...order, ...fields } : order));
     toast.success("ลบสลิปแล้ว");
   } catch (error) {
     console.error("ลบสลิปไม่สำเร็จ", error);
-    toast.error(error, "ลบสลิปไม่สำเร็จ");
+    hideLastError = toast.error(error, "ลบสลิปไม่สำเร็จ");
     void load();
   } finally {
     isDeleting.value = false;
