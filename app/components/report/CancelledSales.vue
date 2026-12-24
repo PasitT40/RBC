@@ -109,7 +109,7 @@ const remove = async () => {
       <template #footer><UiButton @click="isOpen = false">ปิด</UiButton></template>
     </UiDialog>
     <SlipViewer ref="viewer" remove-only @remove="askRemove(target)" />
-    <ConfirmDialog :model-value="isConfirming" title="ลบสลิปนี้?" text="รูปสลิปจะถูกลบถาวร ข้อมูลการขายที่ยกเลิกและยอดในรายงานไม่เปลี่ยน" confirm-label="ลบสลิป" :loading="isDeleting" @confirm="remove" @cancel="isConfirming = false" />
+    <ConfirmDialog :model-value="isConfirming" title="ลบสลิปนี้?" :text="`รูปสลิปของ ${target?.order.product_snapshot?.name || 'สินค้านี้'} จะถูกลบถาวร กู้คืนไม่ได้ ข้อมูลการขายและยอดในรายงานไม่เปลี่ยน`" confirm-label="ลบสลิป" :loading="isDeleting" @confirm="remove" @cancel="isConfirming = false" />
   </div>
 </template>
 

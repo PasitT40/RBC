@@ -567,7 +567,7 @@ const deleteLeftovers = async () => {
         <template v-else-if="confirmTarget.action === 'undo'">
           จะกลับเป็นสถานะ "{{ PRODUCT_STATUS_META[undoneStatus].label }}" และยอดขาย <b>{{ formatMoney(confirmTarget.item.sold_price) }} บาท</b> พร้อมกำไรของรายการนี้จะถูกหักออกจากรายงาน
           <template v-if="undoneStatus === 'RESERVED'"><br>ข้อมูลผู้จองเดิมถูกลบไปแล้วตอนบันทึกการขาย กรอกใหม่ได้ที่ "ข้อมูลการจอง"</template>
-          <template v-if="undonePayments !== 'none'"><br>{{ undonePayments === "unknown" ? "ถ้าบันทึกรับเงินไว้ " : "" }}เงินที่รับแล้วจะไม่นับในยอดเงินเข้าบัญชี<template v-if="undonePayments !== 'some'"> สลิปยังเก็บไว้จนกว่าจะลบเองที่หน้ารายงาน</template> ถ้าขายใหม่ต้องบันทึกรับเงินอีกครั้ง</template>
+          <template v-if="undonePayments !== 'none'"><br>{{ undonePayments === "unknown" ? "ถ้าบันทึกรับเงินไว้ " : "" }}เงินที่รับไว้จะถูกตัดออกจากยอดเงินเข้าบัญชี<template v-if="undonePayments === 'slips'"><br>สลิปยังอยู่ ลบได้ที่ รายงาน › เงินเข้าบัญชี</template><br>ถ้าขายชิ้นนี้อีกครั้ง ต้องบันทึกรับเงินใหม่</template>
         </template>
         <template v-else>จะกลับมาอยู่ในรายการสินค้าแบบซ่อนจากหน้าเว็บ ต้องเปิดแสดงบนหน้าเว็บเองอีกครั้ง</template>
       </template>

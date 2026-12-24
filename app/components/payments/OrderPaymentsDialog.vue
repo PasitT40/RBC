@@ -25,6 +25,8 @@ const toast = useAppToast();
 const order = shallowRef<OrderRecord | null>(null);
 const isOpen = ref(false);
 const isSaving = ref(false);
+/** ข้อความของการกดครั้งก่อนต้องไม่ค้างอยู่คู่กับผลของครั้งใหม่ */
+let hideLastError = () => {};
 const isReloading = ref(false);
 const conflict = ref<OrderConflict>("");
 
@@ -153,6 +155,7 @@ const save = async () => {
     return;
   }
 
+  hideLastError();
   isSaving.value = true;
   try {
     await payments.waitForAccounts();
@@ -194,7 +197,7 @@ const save = async () => {
     }
   } catch (error) {
     console.error("บันทึกข้อมูลรับเงินไม่สำเร็จ", error);
-    if (!showConflict(error)) toast.error(error, "บันทึกข้อมูลรับเงินไม่สำเร็จ");
+    if (!showConflict(error)) hideLastError = toast.error(error, "บันทึกข้อมูลรับเงินไม่สำเร็จ");
   } finally {
     isSaving.value = false;
   }
@@ -247,7 +250,7 @@ const onDepositSaved = async ({ orderIds, receivedDate, applied }: { orderIds: s
   <UiDialog :model-value="isOpen" :title="isUploadStep ? 'บันทึกข้อมูลรับเงินแล้ว' : 'ข้อมูลรับเงิน'" form :busy="isSaving || upload.status.value === 'uploading'" @close="close" @closed="onClosed" @submit="save">
     <template v-if="summaryText" #head>
       <div class="copy">
-        <UiButton variant="ghost" size="sm" icon="mdi-content-copy" :disabled="hasUnsavedChanges || isSaving" :aria-describedby="hasUnsavedChanges ? 'copy-hint' : undefined" @click="copySummary(summaryText)">คัดลอกสรุปให้ลูกค้า</UiButton>
+        <UiButton variant="ghost" size="sm" icon="mdi-content-copy" aria-label="คัดลอกสรุปให้ลูกค้า" :disabled="hasUnsavedChanges || isSaving" :aria-describedby="hasUnsavedChanges ? 'copy-hint' : undefined" @click="copySummary(summaryText)"><span>คัดลอกสรุป<span class="copy__more">ให้ลูกค้า</span></span></UiButton>
         <span v-if="hasUnsavedChanges" id="copy-hint" class="rbc-hint">บันทึกก่อนแล้วจึงคัดลอก</span>
       </div>
     </template>
@@ -282,9 +285,8 @@ const onDepositSaved = async ({ orderIds, receivedDate, applied }: { orderIds: s
 .copy { position: relative; margin-left: auto; }
 /* อยู่ใต้ปุ่มโดยไม่ดันเนื้อหา กล่องจะได้ไม่ขยับระหว่างพิมพ์ */
 .copy .rbc-hint { position: absolute; top: 100%; right: 0; margin-top: -4px; font-size: 12px; line-height: 1.3; white-space: nowrap; }
-@media (max-width: 420px) {
-  /* ปุ่มขึ้นสองบรรทัด ชื่อกล่องจะได้อยู่บรรทัดเดียว */
-  .copy { flex: 0 1 132px; }
-  .copy .rbc-btn { white-space: normal; text-align: left; line-height: 1.25; }
+@media (max-width: 720px) {
+  .copy { white-space: nowrap; }
+  .copy__more { display: none; }
 }
 </style>

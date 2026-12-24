@@ -121,7 +121,7 @@ export const validatePayments = (rows: PaymentRow[], price: number | undefined, 
         else if (!isPaymentDate(date, today)) found.date = "กรุณาเลือกวันที่เงินเข้า";
       }
       const fee = parseMoney(row.fee) ?? 0;
-      if (!Number.isFinite(fee) || fee < 0) found.fee = `ค่าธรรมเนียม${MONEY_FORMAT_HINT}`;
+      if (!Number.isFinite(fee) || fee < 0) found.fee = "ค่าธรรมเนียมต้องเป็นตัวเลข 0 ขึ้นไป เช่น 120 หรือ 120.50";
       else if (toSatang(fee) > toSatang(amount)) found.fee = "ค่าธรรมเนียมต้องไม่เกินจำนวนเงินของก้อนนี้";
     }
     if (Object.keys(found).length) errors.rows[row.id] = found;

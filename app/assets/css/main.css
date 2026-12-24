@@ -543,5 +543,7 @@ html[data-theme="dark"] .iziToast .iziToast-close { filter: none; }
 
 @media (max-width: 720px) {
   .rbc-sheet .rbc-menu__head b { max-width: none; white-space: normal; }
+  .iziToast .iziToast-buttons > button { min-width: 44px; min-height: 44px; }
+  .iziToast > .iziToast-close { width: 44px !important; min-height: 44px; }
   .iziToast-wrapper-topCenter { padding: calc(8px + env(safe-area-inset-top)) 16px 0 !important; }
 }

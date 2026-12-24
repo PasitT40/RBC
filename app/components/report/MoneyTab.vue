@@ -253,6 +253,7 @@ const exportCsv = () => {
 .figure .figure__note { margin-top: 4px; font-size: 13px; line-height: 1.5; color: var(--rbc-ink-3); }
 /* กดได้ทั้งช่อง */
 .figure__go { min-height: 0; margin-top: 2px; font-size: 13px; }
+@media (max-width: 720px) { .figure__go { display: inline-flex; align-items: center; min-height: 44px; margin-top: 0; } }
 .figure__go::after { position: absolute; inset: 0; content: ""; }
 .head__right { margin-left: auto; text-align: right; }
 .strong { font-weight: 600; }
