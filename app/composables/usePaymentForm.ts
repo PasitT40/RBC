@@ -38,6 +38,11 @@ export function usePaymentForm(bankAccounts: BankAccountList, source: { price: (
   const defaultAccount = (method: PaymentMethod) => getDefaultAccount(method, bankAccounts.accounts.value, remembered.value);
   const accountIdOf = (row: PaymentRow) => (row.accountId === undefined ? defaultAccount(row.method).id : row.accountId);
 
+  /** บันทึกก่อนบัญชีโหลดเสร็จ บัญชีตั้งต้นจะกลายเป็น "ยังไม่ระบุบัญชี" โดยไม่มีใครเลือก */
+  const waitForAccounts = async () => {
+    if (price.value !== 0 && rows.value.some((row) => row.method !== "CASH" && row.accountId === undefined)) await bankAccounts.waitUntilLoaded();
+  };
+
   const releaseSlip = (row: PaymentRow) => {
     if (row.slipUrl) URL.revokeObjectURL(row.slipUrl);
     row.slipUrl = "";
@@ -143,7 +148,7 @@ export function usePaymentForm(bankAccounts: BankAccountList, source: { price: (
   return {
     rows, isDetailed, errors, price, baseDate, amounts, isEditing, bankAccounts, canAdd,
     accountIdOf, defaultAccount, reset, isUntouched, setMethod, setReceived, clearError, addRow, removeRow, fillRest,
-    setSlip, removeSlip, validate, toInputs, slipChanges, remember,
+    setSlip, removeSlip, validate, waitForAccounts, toInputs, slipChanges, remember,
   };
 }
 export type PaymentForm = ReturnType<typeof usePaymentForm>;

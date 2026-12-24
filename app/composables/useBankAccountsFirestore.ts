@@ -1,4 +1,4 @@
-import { collection, doc, getDocs, runTransaction, serverTimestamp, setDoc } from "firebase/firestore";
+import { collection, doc, getDocs, runTransaction, serverTimestamp } from "firebase/firestore";
 import type { BankAccountInput, BankAccountPatch, BankAccountRecord } from "./firestore/types";
 import { normalizeBankAccount } from "../utils/payments";
 
@@ -13,10 +13,25 @@ export function useBankAccountsFirestore() {
       .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, "th"));
   };
 
-  const createBankAccount = async (input: BankAccountInput) => {
-    const ref = doc(collection($db, "bank_accounts"));
-    await setDoc(ref, { ...normalizeBankAccount(input), created_at: serverTimestamp(), updated_at: serverTimestamp() });
-    return ref.id;
+  /**
+   * A transaction, because setDoc waits forever while offline. The caller makes the id once per dialog:
+   * when only the answer was lost, the retry finds the account and saves what was edited since.
+   */
+  const createBankAccount = async (id: string, input: BankAccountInput) => {
+    const next = normalizeBankAccount(input);
+    await runTransaction($db, async (tx) => {
+      const ref = doc($db, "bank_accounts", id);
+      const snap = await tx.get(ref);
+      if (!snap.exists()) {
+        tx.set(ref, { ...next, created_at: serverTimestamp(), updated_at: serverTimestamp() });
+        return;
+      }
+      const saved = snap.data() as BankAccountInput;
+      if (saved.bank !== next.bank || saved.holder_type !== next.holder_type) throw new Error("Bank account already saved");
+      const { name, last4, holder_name } = next;
+      if (saved.name === name && saved.last4 === last4 && saved.holder_name === holder_name) return;
+      tx.update(ref, { name, last4, holder_name, updated_at: serverTimestamp() });
+    });
   };
 
   // Bank and holder type never change: past payments are grouped by the current account.
@@ -31,7 +46,7 @@ export function useBankAccountsFirestore() {
 
   return {
     getBankAccounts: () => track(getBankAccounts, "กำลังโหลดบัญชีรับเงิน...", { blocking: false }),
-    createBankAccount: (input: BankAccountInput) => track(() => createBankAccount(input), "กำลังบันทึกบัญชีรับเงิน..."),
+    createBankAccount: (id: string, input: BankAccountInput) => track(() => createBankAccount(id, input), "กำลังบันทึกบัญชีรับเงิน..."),
     updateBankAccount: (id: string, patch: BankAccountPatch) => track(() => updateBankAccount(id, patch), "กำลังบันทึกบัญชีรับเงิน..."),
   };
 }

@@ -23,6 +23,21 @@ export function useBankAccountList() {
     }
   };
 
-  return { accounts, status, load };
+  /** รอรายการบัญชีไม่เกินเวลาที่กำหนด โหลดไม่ทันก็ต้องบันทึกต่อได้ */
+  const waitUntilLoaded = (timeout = 3000) => new Promise<void>((resolve) => {
+    if (status.value !== "loading") {
+      resolve();
+      return;
+    }
+    const finish = () => {
+      clearTimeout(timer);
+      stop();
+      resolve();
+    };
+    const timer = setTimeout(finish, timeout);
+    const stop = watch(status, (value) => { if (value !== "loading") finish(); });
+  });
+
+  return { accounts, status, load, waitUntilLoaded };
 }
 export type BankAccountList = ReturnType<typeof useBankAccountList>;

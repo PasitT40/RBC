@@ -201,7 +201,12 @@ export type SavePaymentSlipsInput = {
   orderId: string;
   expectedRev: number;
   /** file = add or replace, null = remove */
-  slips: { paymentId: string; file: File | null }[];
+  slips: {
+    paymentId: string;
+    file: File | null;
+    /** Ends up in the stored file name, so that a save with a lost answer can be recognised. */
+    uploadKey?: string;
+  }[];
 };
 
 export type ConfirmBankDepositInput = {
@@ -222,6 +227,7 @@ export type ConfirmSaleInput = {
   sold_price: number;
   sold_channel: string;
   sold_at?: Date;
+  /** Becomes the order id. Create once per dialog, so that a retry is recognised. */
   idempotencyKey?: string;
   /** Left out = the order is written without any payment field. */
   payments?: OrderPaymentInput[];

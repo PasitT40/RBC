@@ -212,7 +212,7 @@ Semantics:
 - brand_name
 
 Semantics:
-- `orderId` may be caller-provided for idempotency
+- `orderId` may be caller-provided for idempotency; the backoffice makes one id each time the sale dialog opens. When `confirmSale` answers `applied: false`, the saved order is the truth, not the form
 - `previous_product_status` is persisted so undo sale can restore state reliably even if the product document changes later
 - `sold_at` should represent the effective sale date selected by the operator
 - `sold_yyyymm` should be derived from `sold_at`
@@ -238,7 +238,7 @@ Payment semantics:
 - slips stay with a cancelled order too; they can be removed there, but not added
 
 ### bank_accounts
-`bank_accounts/{autoId}` (owner only)
+`bank_accounts/{accountId}` (owner only, id made once per dialog so that a retry does not add a second account)
 - bank (code list in `firestore.rules`), name, last4 (or `null`), holder_name
 - holder_type: `PERSONAL | COMPANY`
 - is_active, order, created_at, updated_at

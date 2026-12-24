@@ -1,13 +1,14 @@
 // In-memory stand-in for "firebase/firestore", only as large as the tests need.
 // It does NOT check security rules, indexes or server limits. Like the real SDK it refuses
-// undefined values and reads after writes, and re-runs a transaction whose documents changed.
+// undefined values and reads after writes, and re-runs a transaction whose documents changed, or whose
+// commit went through but was answered with a temporary error (hooks.rerunAfterCommit).
 const store = new Map();
 const versions = new Map();
 let nextId = 0;
 export const queries = [];
-export const hooks = { beforeCommit: null, afterCommit: null, offline: false };
+export const hooks = { beforeCommit: null, afterCommit: null, rerunAfterCommit: false, offline: false };
 
-export const reset = () => { store.clear(); versions.clear(); queries.length = 0; Object.assign(hooks, { beforeCommit: null, afterCommit: null, offline: false }); };
+export const reset = () => { store.clear(); versions.clear(); queries.length = 0; Object.assign(hooks, { beforeCommit: null, afterCommit: null, rerunAfterCommit: false, offline: false }); };
 export const seed = (path, data) => { store.set(path, structuredClone(data)); versions.set(path, (versions.get(path) ?? 0) + 1); };
 export const read = (path) => structuredClone(store.get(path));
 export const paths = () => [...store.keys()].sort();
@@ -88,6 +89,7 @@ export const runTransaction = async (_db, run) => {
     for (const { ref, data, base, isDelete } of writes) {
       if (isDelete) { store.delete(ref.path); versions.set(ref.path, (versions.get(ref.path) ?? 0) + 1); } else write(ref, data, base());
     }
+    if (hooks.rerunAfterCommit) { hooks.rerunAfterCommit = false; continue; }
     const lost = hooks.afterCommit;
     hooks.afterCommit = null;
     await lost?.();

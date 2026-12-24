@@ -45,6 +45,7 @@ const KNOWN_ERRORS: Record<string, string> = {
   "Invalid cash payment": "เงินสดต้องมีวันที่รับเงิน และไม่ต้องเลือกบัญชีหรือใส่ค่าธรรมเนียม",
   "Invalid bank account": "ข้อมูลบัญชีรับเงินไม่ครบหรือไม่ถูกต้อง",
   "Bank account not found": "ไม่พบบัญชีรับเงินนี้ รีเฟรชหน้าแล้วลองใหม่",
+  "Bank account already saved": "บัญชีนี้บันทึกไว้แล้วตั้งแต่ครั้งแรก เปลี่ยนธนาคารหรือประเภทบัญชีไม่ได้ ปิดกล่องนี้แล้วตรวจที่รายการบัญชี",
   "Invalid deposit selection": "กรุณาเลือกรายการที่เงินเข้าอย่างน้อย 1 รายการ",
   "Too many orders in one deposit": "ยืนยันเงินเข้าได้ครั้งละไม่เกิน 50 การขาย",
   "Slip image cannot be read": "เปิดรูปสลิปนี้ไม่ได้ ใช้ไฟล์ JPG, PNG หรือ WebP",

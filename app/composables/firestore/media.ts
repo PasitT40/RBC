@@ -185,11 +185,11 @@ const slipRef = (storage: FirebaseStorage, path: string) => {
  * JPEG because Safari cannot write WebP. Redrawing the image also drops its location data,
  * and the new name hides the original one, which may contain the customer's name.
  */
-export const uploadPaymentSlip = async (storage: FirebaseStorage, orderId: string, rawFile: File): Promise<string> => {
+export const uploadPaymentSlip = async (storage: FirebaseStorage, orderId: string, rawFile: File, uploadKey: string = crypto.randomUUID()): Promise<string> => {
   const file = await convertImage(rawFile, IMAGE_UPLOAD_PROFILES.paymentSlip, "image/jpeg").catch(() => null);
   if (!file || file === rawFile) throw new Error("Slip image cannot be read");
   if (file.size > MAX_SLIP_BYTES) throw new Error("Slip image is too large");
-  const path = `${SLIP_FOLDER}/${orderId}/${Date.now()}_${crypto.randomUUID()}.jpg`;
+  const path = `${SLIP_FOLDER}/${orderId}/${Date.now()}_${uploadKey}.jpg`;
   await uploadBytes(slipRef(storage, path), file, { contentType: "image/jpeg", cacheControl: "private, no-store" });
   return path;
 };

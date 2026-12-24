@@ -399,14 +399,31 @@ test("reaching the read limit is reported", async () => {
 });
 
 test("bank accounts are checked, and bank and holder type cannot change", async () => {
-  const id = await bankAccounts.createBankAccount({ ...account({ name: " กสิกร " }), is_active: true, order: 1 });
+  const id = "new";
+  await bankAccounts.createBankAccount(id, { ...account({ name: " กสิกร " }), is_active: true, order: 1 });
   await bankAccounts.updateBankAccount(id, { is_active: false, bank: "SCB", holder_type: "COMPANY" });
   const [stored] = await bankAccounts.getBankAccounts();
   assert.deepEqual([stored.name, stored.bank, stored.holder_type, stored.is_active], ["กสิกร", "KBANK", "PERSONAL", false]);
   for (const over of [{ last4: "12345" }, { last4: "12a4" }, { bank: "toString" }, { name: " " }, { holder_name: "x".repeat(121) }, { holder_type: "X" }]) {
-    await assert.rejects(bankAccounts.createBankAccount({ ...account(over), is_active: true, order: 0 }), /Invalid bank account/);
+    await assert.rejects(bankAccounts.createBankAccount("bad", { ...account(over), is_active: true, order: 0 }), /Invalid bank account/);
   }
   await assert.rejects(bankAccounts.updateBankAccount("gone", { is_active: true }), /Bank account not found/);
+});
+
+test("adding an account again after a lost answer never makes a second one", async () => {
+  const input = { ...account(), is_active: true, order: 1 };
+  db.hooks.afterCommit = () => { throw new Error("connection lost"); };
+  await assert.rejects(bankAccounts.createBankAccount("k", input), /connection lost/);
+  await bankAccounts.createBankAccount("k", input);
+  await bankAccounts.createBankAccount("k", { ...input, name: "ชื่อที่แก้", order: 9 });
+  const [stored, ...rest] = await bankAccounts.getBankAccounts();
+  assert.deepEqual([stored.name, stored.order, rest.length], ["ชื่อที่แก้", 1, 0]);
+  await assert.rejects(bankAccounts.createBankAccount("k", { ...input, bank: "SCB" }), /Bank account already saved/);
+  await assert.rejects(bankAccounts.createBankAccount("k", { ...input, holder_type: "COMPANY" }), /Bank account already saved/);
+
+  db.hooks.rerunAfterCommit = true;
+  await bankAccounts.createBankAccount("k2", input);
+  assert.equal((await bankAccounts.getBankAccounts()).length, 2);
 });
 
 /* ---------- payment slips ---------- */
@@ -657,4 +674,80 @@ test("getOrder reads the saved order and refuses a missing one", async () => {
   db.seed("orders/one", { status: "CANCELLED", payments_rev: 3 });
   assert.deepEqual(await orders.getOrder("one"), { id: "one", status: "CANCELLED", payments_rev: 3 });
   await assert.rejects(orders.getOrder("none"), /Order not found/);
+});
+
+/* ---------- compared with what was really saved ---------- */
+
+test("an open form only follows its own edit, never someone else's", () => {
+  const order = (payments_rev, status = "CONFIRMED") => ({ payments_rev, status });
+  assert.equal(form.checkFreshOrder(order(3), order(4), 1), "");
+  assert.equal(form.checkFreshOrder(order(3), order(5), 1), "changed");
+  assert.equal(form.checkFreshOrder(order(3), order(3), 0), "");
+  assert.equal(form.checkFreshOrder(order(3), order(4), 0), "changed");
+  assert.equal(form.checkFreshOrder(order(undefined), order(1), 1), "");
+  assert.equal(form.checkFreshOrder(order(3), undefined, 1), "changed");
+  assert.equal(form.checkFreshOrder(order(3), order(4, "CANCELLED"), 1), "cancelled");
+});
+
+const SENT = { price: 1000, soldAt: new Date(2026, 11, 24, 12), channel: "LINE", payments: [row({ amount: 400 }), row({ id: "p2", amount: 600 })], slips: [{ paymentId: "p1", file: slip() }, { paymentId: "p2", file: slip() }] };
+const SAVED = { sold_price: 1000, sold_at: new Date(2026, 11, 24, 12), sold_channel: "LINE", payments: [row({ amount: 400, slip_path: null }), row({ id: "p2", amount: 600, slip_path: null })] };
+const match = (sent = {}, savedOrder = {}) => {
+  const result = form.matchSavedSale({ ...SENT, ...sent }, { ...SAVED, ...savedOrder });
+  return [result.isSame, result.slips.map(({ paymentId }) => paymentId), result.skippedSlips];
+};
+
+test("a slip goes only to the payment it was chosen for, as that payment was saved", () => {
+  assert.deepEqual(match(), [true, ["p1", "p2"], 0]);
+  // Amounts moved between the parts, a part added or removed, a method changed after the first try.
+  assert.deepEqual(match({ payments: [row({ amount: 300 }), row({ id: "p2", amount: 700 })] }), [false, [], 2]);
+  assert.deepEqual(match({}, { payments: [row({ amount: 1000 })] }), [false, [], 2]);
+  assert.deepEqual(match({ payments: [row({ amount: 400 })], slips: SENT.slips.slice(0, 1) }), [false, ["p1"], 0]);
+  assert.deepEqual(match({ payments: [row({ amount: 400, method: "COD" }), SENT.payments[1]] }), [false, ["p2"], 1]);
+  assert.deepEqual(match({}, { payments: [cash({ amount: 400 }), SAVED.payments[1]] }), [false, ["p2"], 1]);
+  // A slip that is already there stays, and an account filled in later does not change whose slip it is.
+  assert.deepEqual(match({}, { payments: [row({ amount: 400, slip_path: "x" }), SAVED.payments[1]] }), [true, ["p2"], 1]);
+  assert.deepEqual(match({}, { payments: SAVED.payments.map((payment) => ({ ...payment, account_id: null })) }), [false, ["p1", "p2"], 0]);
+});
+
+test("any edit after the first try is noticed", () => {
+  for (const sent of [{ price: 900 }, { channel: "Facebook" }, { soldAt: new Date(2026, 11, 23, 12) }, { payments: [row({ amount: 400, received_date: null }), SENT.payments[1]] }, { payments: [row({ amount: 400, fee: 5 }), SENT.payments[1]] }]) {
+    assert.equal(match(sent)[0], false, JSON.stringify(sent));
+  }
+  assert.deepEqual(match({ price: 0, payments: [], slips: [] }, { sold_price: 0, payments: [] }), [true, [], 0]);
+});
+
+test("a sale pressed again after a lost answer is the same sale, with its first values", async () => {
+  newProduct("a");
+  db.hooks.afterCommit = () => { throw new Error("connection lost"); };
+  await assert.rejects(sell("a", [row()]), /connection lost/);
+  const before = dump();
+  const again = await sell("a", [row({ amount: 900 })], { sold_price: 900 });
+  assert.deepEqual([again.orderId, again.applied], ["o-a", false]);
+  assert.deepEqual(dump(), before);
+  const order = await orders.getOrder("o-a");
+  assert.deepEqual([order.sold_price, order.payments[0].amount, order.payments_rev, order.status], [1000, 1000, 1, "CONFIRMED"]);
+  // The SDK itself can run the transaction again after a commit whose answer was lost.
+  newProduct("b");
+  db.hooks.rerunAfterCommit = true;
+  assert.equal((await sell("b", [row()])).applied, false);
+  // Without a shared key the second press is refused.
+  await assert.rejects(sell("b", [row()], { idempotencyKey: "other" }), /not sellable|already sold/);
+});
+
+test("a slip saved with a lost answer is recognised, another device's slip is not", async () => {
+  newProduct("a");
+  await sell("a", [row({ amount: 400 }), row({ id: "p2", amount: 600 })]);
+  const mine = [{ paymentId: "p1", file: slip(), uploadKey: "11111111-aaaa" }, { paymentId: "p2", file: null }];
+  db.hooks.afterCommit = () => { throw new Error("connection lost"); };
+  await assert.rejects(saveSlips("a", 1, mine), /connection lost/);
+  await assert.rejects(saveSlips("a", 1, mine), /Payments have changed/);
+  const order = await orders.getOrder("o-a");
+  assert.equal(form.areSlipsSaved(order, 1, mine), true);
+  assert.deepEqual(stored(), [order.payments[0].slip_path]);
+
+  assert.equal(form.areSlipsSaved(order, 0, mine), false);
+  assert.equal(form.areSlipsSaved({ ...order, payments_rev: 3 }, 1, mine), false);
+  assert.equal(form.areSlipsSaved(order, 1, [{ ...mine[0], uploadKey: "22222222-bbbb" }]), false);
+  assert.equal(form.areSlipsSaved(order, 1, [{ paymentId: "p1", file: null }]), false);
+  assert.equal(form.areSlipsSaved(order, 1, [{ paymentId: "gone", file: null }]), false);
 });

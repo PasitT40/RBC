@@ -347,7 +347,7 @@ export function useOrdersFirestore() {
   const savePaymentSlips = async ({ orderId, expectedRev, slips }: SavePaymentSlipsInput) => {
     if (!orderId || !slips.length || new Set(slips.map((slip) => slip.paymentId)).size !== slips.length) throw new Error("Invalid payment id");
 
-    const uploads = await Promise.allSettled(slips.map(({ file }) => (file ? uploadPaymentSlip($storage, orderId, file) : null)));
+    const uploads = await Promise.allSettled(slips.map(({ file, uploadKey }) => (file ? uploadPaymentSlip($storage, orderId, file, uploadKey) : null)));
     const uploaded = uploads.flatMap((upload) => (upload.status === "fulfilled" && upload.value ? [upload.value] : []));
     const failure = uploads.find((upload) => upload.status === "rejected");
     if (failure) {

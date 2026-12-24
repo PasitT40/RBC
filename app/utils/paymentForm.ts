@@ -1,9 +1,9 @@
 import type {
-  BankAccountRecord, OrderPayment, OrderPaymentInput, OrderRecord, PaymentAccountSnapshot, PaymentMethod,
+  BankAccountRecord, OrderPayment, OrderPaymentInput, OrderRecord, PaymentAccountSnapshot, PaymentMethod, SavePaymentSlipsInput,
 } from "../composables/firestore/types";
 import { BANK_LABELS, PAYMENT_METHOD_LABELS, isPaymentDate, toSatang } from "./payments";
 import { formatMoney } from "./format";
-import { toDateKey } from "./salesPeriod";
+import { toDateKey, toLocalDate } from "./salesPeriod";
 
 /** เงินหนึ่งก้อนในฟอร์ม ใช้ร่วมกันทั้งกล่องขายและกล่องแก้ข้อมูลรับเงิน */
 export type PaymentRow = {
@@ -164,6 +164,57 @@ export const toPaymentInputs = (
     };
   });
 };
+
+/* ---------- เทียบกับที่บันทึกไว้จริง ---------- */
+
+/** "" = ใช้ต่อได้, changed = แก้จากเครื่องอื่น, cancelled = ยกเลิกการขายไปแล้ว */
+export type OrderConflict = "" | "changed" | "cancelled";
+
+/**
+ * ฟอร์มที่เปิดอยู่ยังตรงกับรายการล่าสุดหรือไม่ ownEdits = จำนวนครั้งที่กล่องนี้เพิ่งบันทึกเอง
+ * เลขรอบที่มากกว่านั้นแปลว่ามีคนอื่นแก้ด้วย ถ้ารับเลขใหม่มาเฉย ๆ การบันทึกครั้งถัดไปจะทับของเขา
+ */
+export const checkFreshOrder = (current: Pick<OrderRecord, "payments_rev">, latest: Pick<OrderRecord, "payments_rev" | "status"> | undefined, ownEdits: 0 | 1): OrderConflict => {
+  if (latest && latest.status !== "CONFIRMED") return "cancelled";
+  return latest && (latest.payments_rev ?? 0) === (current.payments_rev ?? 0) + ownEdits ? "" : "changed";
+};
+
+type Slips = SavePaymentSlipsInput["slips"];
+
+/**
+ * การขายถูกบันทึกไว้ตั้งแต่ครั้งก่อน แต่ฟอร์มอาจถูกแก้หลังจากนั้น ของจริงคือที่บันทึกไว้
+ * สลิปเป็นหลักฐานของเงินก้อนนั้น จึงแนบเฉพาะก้อนเดิมที่วิธีและยอดยังตรงกันและยังไม่มีสลิป
+ */
+export const matchSavedSale = (
+  sent: { price: number; soldAt: Date; channel: string; payments: OrderPaymentInput[]; slips: Slips },
+  saved: Pick<OrderRecord, "sold_price" | "sold_at" | "sold_channel" | "payments">,
+) => {
+  const savedPayments = saved.payments ?? [];
+  const isSameMoney = (a: OrderPaymentInput, b: OrderPaymentInput) => a.method === b.method && toSatang(a.amount) === toSatang(b.amount);
+  const slips = sent.slips.filter(({ paymentId, file }) => {
+    const payment = savedPayments.find(({ id }) => id === paymentId);
+    const typed = sent.payments.find(({ id }) => id === paymentId);
+    return Boolean(file && payment && typed && payment.method !== "CASH" && !payment.slip_path && isSameMoney(typed, payment));
+  });
+  const savedDate = toLocalDate(saved.sold_at);
+  const isSame = toSatang(sent.price) === toSatang(saved.sold_price) && sent.channel === saved.sold_channel
+    && savedDate !== null && toDateKey(savedDate) === toDateKey(sent.soldAt)
+    && sent.payments.length === savedPayments.length
+    && sent.payments.every((payment, index) => {
+      const other = savedPayments[index]!;
+      return isSameMoney(payment, other) && toSatang(payment.fee) === toSatang(other.fee)
+        && payment.account_id === other.account_id && payment.received_date === other.received_date;
+    });
+  return { isSame, slips, skippedSlips: sent.slips.length - slips.length };
+};
+
+/** คำตอบของการแนบสลิปหายระหว่างทาง ชื่อไฟล์มี uploadKey จึงรู้แน่ว่าเป็นรูปที่ส่งไป ไม่ใช่รูปจากเครื่องอื่น */
+export const areSlipsSaved = (order: Pick<OrderRecord, "payments" | "payments_rev">, expectedRev: number, slips: Slips): boolean =>
+  order.payments_rev === expectedRev + 1 && slips.every(({ paymentId, file, uploadKey }) => {
+    const payment = order.payments?.find(({ id }) => id === paymentId);
+    if (!payment) return false;
+    return file ? Boolean(uploadKey && payment.slip_path?.endsWith(`_${uploadKey}.jpg`)) : !payment.slip_path;
+  });
 
 /* ---------- ข้อความสรุป ---------- */
 

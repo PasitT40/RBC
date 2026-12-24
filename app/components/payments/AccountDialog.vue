@@ -15,6 +15,8 @@ const HOLDER_TYPES: { value: AccountHolderType; label: string }[] = [
 const { createBankAccount, updateBankAccount } = useBankAccountsFirestore();
 const toast = useAppToast();
 
+/** สร้างครั้งเดียวต่อการเปิดกล่อง กดซ้ำหลังเน็ตหลุดจะได้ไม่เพิ่มบัญชีซ้ำ */
+let accountId = "";
 const editing = shallowRef<BankAccountRecord | null>(null);
 const isOpen = ref(false);
 const isSaving = ref(false);
@@ -24,6 +26,7 @@ const holders = computed(() => [...new Set(props.accounts.map((account) => accou
 
 const open = (account?: BankAccountRecord) => {
   editing.value = account ?? null;
+  accountId = account?.id ?? crypto.randomUUID();
   Object.assign(form, account
     ? { bank: account.bank, name: account.name, last4: account.last4 ?? "", holder_name: account.holder_name, holder_type: account.holder_type }
     : { bank: "", name: "", last4: "", holder_name: "", holder_type: "PERSONAL" });
@@ -44,7 +47,7 @@ const last4Error = () => {
   if (!/^\d{4}$/.test(form.last4)) return "กรุณาใส่ตัวเลข 4 ตัว";
   // "อื่น ๆ" เป็นคนละธนาคารกันได้ เลขท้ายซ้ำจึงไม่ผิด
   const same = form.bank === "OTHER" ? undefined
-    : props.accounts.find((account) => account.id !== editing.value?.id && account.bank === form.bank && account.last4 === form.last4);
+    : props.accounts.find((account) => account.id !== accountId && account.bank === form.bank && account.last4 === form.last4);
   return same && form.bank ? `มีบัญชี ${BANK_LABELS[form.bank]} ••${form.last4} อยู่แล้ว (${same.name}${same.is_active ? "" : " ปิดใช้แล้ว"})` : "";
 };
 
@@ -66,14 +69,16 @@ const save = async () => {
   const { bank, name, last4, holder_name, holder_type } = form;
   isSaving.value = true;
   try {
-    if (editing.value) await updateBankAccount(editing.value.id, { name, last4, holder_name });
-    else await createBankAccount({ bank, name, last4, holder_name, holder_type, is_active: true, order: Math.max(0, ...props.accounts.map((account) => account.order)) + 1 });
+    if (editing.value) await updateBankAccount(accountId, { name, last4, holder_name });
+    else await createBankAccount(accountId, { bank, name, last4, holder_name, holder_type, is_active: true, order: Math.max(0, ...props.accounts.map((account) => account.order)) + 1 });
     toast.success(editing.value ? "บันทึกบัญชีแล้ว" : `เพิ่มบัญชี ${accountLabel({ name, last4 })} แล้ว`);
     isOpen.value = false;
     emit("saved");
   } catch (error) {
     console.error("บันทึกบัญชีรับเงินไม่สำเร็จ", error);
     toast.error(error, "บันทึกบัญชีรับเงินไม่สำเร็จ");
+    // ครั้งก่อนบันทึกไปแล้วแต่คำตอบหาย รายการบัญชีข้างหลังยังไม่มีบัญชีนี้
+    if ((error as Error)?.message === "Bank account already saved") emit("saved");
   } finally {
     isSaving.value = false;
   }

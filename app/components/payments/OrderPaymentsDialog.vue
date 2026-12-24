@@ -7,7 +7,7 @@ import SlipUploadStatus from "./SlipUploadStatus.vue";
 import type { OrderPaymentFields, OrderRecord } from "~/composables/firestore/types";
 import type { BankAccountList } from "~/composables/useBankAccountList";
 import { formatDateShort, formatMoney } from "~/utils/format";
-import { newPaymentRow, rowFromPayment } from "~/utils/paymentForm";
+import { checkFreshOrder, newPaymentRow, rowFromPayment, type OrderConflict } from "~/utils/paymentForm";
 import { PAYMENT_METHOD_LABELS } from "~/utils/payments";
 import { toDateKey, toLocalDate } from "~/utils/salesPeriod";
 
@@ -25,8 +25,7 @@ const order = shallowRef<OrderRecord | null>(null);
 const isOpen = ref(false);
 const isSaving = ref(false);
 const isReloading = ref(false);
-/** changed = แก้จากเครื่องอื่น, cancelled = ยกเลิกการขายไปแล้ว */
-const conflict = ref<"" | "changed" | "cancelled">("");
+const conflict = ref<OrderConflict>("");
 
 const price = computed(() => Number(order.value?.sold_price ?? 0));
 const soldDate = computed(() => {
@@ -52,6 +51,11 @@ const loadDeposit = async (depositId: string, month: string) => {
     if (truncated) throw new Error("Deposit members are incomplete");
     const members = items.filter((item) => item.status === "CONFIRMED")
       .flatMap((item) => (item.payments ?? []).filter((payment) => payment.bank_deposit_id === depositId).map((payment) => ({ order: item, payment })));
+    // รายการที่เปิดอยู่อาจเก่ากว่าที่บันทึกไว้จริง บอกก่อนเริ่มแก้ ระหว่างบันทึกเลขรอบเปลี่ยนเพราะเราเอง
+    if (id === openId && order.value && !conflict.value && !isSaving.value && !isUploadStep.value) {
+      conflict.value = checkFreshOrder(order.value, items.find((item) => item.id === order.value?.id), 0);
+      if (conflict.value) emit("reload");
+    }
     next = { status: "ready", others: Math.max(0, members.length - 1), month, items: members };
   } catch (error) {
     console.error("โหลดรายการในเงินก้อนเดียวกันไม่สำเร็จ", error);
@@ -138,10 +142,13 @@ const save = async () => {
     return;
   }
 
-  const received = payments.toInputs();
-  const slips = payments.slipChanges();
   isSaving.value = true;
   try {
+    await payments.waitForAccounts();
+    // ระหว่างรอยังพิมพ์แก้ได้
+    if (!payments.validate()) return;
+    const received = payments.toInputs();
+    const slips = payments.slipChanges();
     const fields = await saveOrderPayments({ orderId: target.id, expectedRev: target.payments_rev ?? 0, payments: received });
     payments.remember(received);
     publish(fields);
@@ -189,7 +196,7 @@ const editDeposit = (depositId: string) => {
   if (deposit?.status === "ready") depositDialog.value?.open(deposit.items, depositId);
 };
 
-const onDepositSaved = async ({ orderIds, receivedDate }: { orderIds: string[]; receivedDate: string }) => {
+const onDepositSaved = async ({ orderIds, receivedDate, applied }: { orderIds: string[]; receivedDate: string; applied: boolean }) => {
   const current = order.value;
   if (!current) return;
   try {
@@ -199,7 +206,12 @@ const onDepositSaved = async ({ orderIds, receivedDate }: { orderIds: string[]; 
     emit("changed", updated);
     const latest = updated.find((item) => item.id === current.id);
     if (order.value?.id !== current.id) return;
-    if (!latest) throw new Error("Order not found");
+    const found = checkFreshOrder(current, latest, applied ? 1 : 0);
+    if (!latest || found) {
+      conflict.value = found;
+      emit("reload");
+      return;
+    }
     // ช่องอื่นที่แก้ค้างไว้ต้องยังอยู่ เปลี่ยนเฉพาะก้อนที่เพิ่งแก้
     order.value = latest;
     for (const row of payments.rows.value) {
