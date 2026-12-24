@@ -554,7 +554,7 @@ If step 2 fails, the new uploads are deleted only after the server confirms that
 ### deleteCancelledSlip
 For cancelled sales only. No later save would clean up a leftover file, so the order of work is the reverse:
 1. check that the order is `CANCELLED` and still holds this slip, or no slip any more
-2. delete the file; one that is already gone counts as deleted; any other failure stops here and the path stays
+2. delete the file; one that is already gone counts as deleted; any other failure, or no answer within 25 seconds, stops here and the path stays
 3. in a transaction: check again, set `slip_path` to null, add 1 to `payments_rev`
 
 Every step can be repeated, so pressing again after any failure finishes the job.

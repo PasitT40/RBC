@@ -14,6 +14,7 @@ export const uploadBytes = async (target, file, metadata) => {
 export const deleteObject = async ({ fullPath }) => {
   // "lost" = deleted, but the answer never came.
   if (fail.delete === "lost") files.delete(fullPath);
+  if (fail.delete === "hang") await new Promise(() => {});
   if (fail.delete) throw Object.assign(new Error("delete failed"), { code: "storage/retry-limit-exceeded" });
   if (!files.delete(fullPath)) throw Object.assign(new Error("not found"), { code: "storage/object-not-found" });
 };

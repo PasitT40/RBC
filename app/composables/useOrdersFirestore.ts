@@ -12,6 +12,8 @@ import { MAX_DEPOSIT_ORDERS, arePaymentsEqual, buildPaymentFields, derivePayment
 const MAX_RECEIVED_ORDERS = 5000;
 const MAX_PENDING_ORDERS = 1000;
 const MAX_CANCELLED_ORDERS = 1000;
+/** The Storage SDK retries for two minutes, too long for someone waiting on a button. */
+const SLIP_DELETE_TIMEOUT_MS = 25_000;
 
 /** The message is shown to the owner; orderIds lets the page mark the rows that failed. */
 const paymentError = (message: string, orderIds: string[]) => Object.assign(new Error(message), { orderIds });
@@ -430,8 +432,15 @@ export function useOrdersFirestore() {
       if (order.status !== "CANCELLED" || !payment || (payment.slip_path && payment.slip_path !== path)) throw new Error("Payments have changed");
       return Boolean(payment.slip_path);
     };
+    if (!path.startsWith(`payment_slips/${orderId}/`)) throw new Error("Slip not found");
     check(await getOrder(orderId));
-    await deletePaymentSlip($storage, path);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      deletePaymentSlip($storage, path),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(Object.assign(new Error("Slip delete timed out"), { code: "storage/retry-limit-exceeded" })), SLIP_DELETE_TIMEOUT_MS);
+      }),
+    ]).finally(() => clearTimeout(timer));
 
     const fields = await runTransaction($db, async (tx) => {
       const oRef = doc($db, "orders", orderId);

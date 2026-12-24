@@ -862,7 +862,7 @@ test("another device's save one revision ahead is still a conflict", async () =>
   }
 });
 
-test("the slip of a cancelled sale stays reachable until its file is really gone", async () => {
+test("the slip of a cancelled sale stays reachable until its file is really gone", async (t) => {
   newProduct("a");
   await sell("a", [row()]);
   await saveSlips("a", 1, [{ paymentId: "p1", file: slip() }]);
@@ -872,6 +872,15 @@ test("the slip of a cancelled sale stays reachable until its file is really gone
 
   files.fail.delete = true;
   await assert.rejects(deleteCancelled("a"), /delete failed/);
+  assert.deepEqual([slipPaths("a"), stored()], [[path], [path]]);
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  files.fail.delete = "hang";
+  const waiting = assert.rejects(deleteCancelled("a"), /timed out/);
+  await new Promise((resolve) => { setImmediate(resolve); });
+  t.mock.timers.tick(25_000);
+  await waiting;
+  t.mock.timers.reset();
   assert.deepEqual([slipPaths("a"), stored()], [[path], [path]]);
 
   files.fail.delete = "lost";
@@ -894,6 +903,9 @@ test("the slip of a cancelled sale stays reachable until its file is really gone
   await saveSlips("b", 1, [{ paymentId: "p1", file: slip() }]);
   await orders.undoSale("o-b");
   await assert.rejects(deleteCancelled("b", "payment_slips/o-b/1_x.jpg"), /Payments have changed/);
+  assert.deepEqual(stored(), slipPaths("b"));
+  // A path of another order is never deleted, even when this order has no slip left.
+  await assert.rejects(deleteCancelled("a", slipPaths("b")[0]), /Slip not found/);
   assert.deepEqual(stored(), slipPaths("b"));
   db.hooks.rerunAfterCommit = true;
   assert.equal((await deleteCancelled("b")).payments_rev, 3);
