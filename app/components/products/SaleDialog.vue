@@ -8,7 +8,7 @@ import type { ReservationRecords } from "~/composables/useReservationRecords";
 import { parsePriceInput } from "~/utils/productForm";
 import { formatDateShort, formatMoney, formatSigned } from "~/utils/format";
 import { buildDepositRows, matchSavedSale, newPaymentRow, summarizeSavedPayments } from "~/utils/paymentForm";
-import { PAYMENT_METHOD_LABELS } from "~/utils/payments";
+import { PAYMENT_METHOD_LABELS, toSatang } from "~/utils/payments";
 import { toDateKey, toLocalDate } from "~/utils/salesPeriod";
 
 const props = defineProps<{ reservations: ReservationRecords }>();
@@ -42,6 +42,8 @@ const soldPrice = computed(() => {
   const price = parsePriceInput(form.price);
   return price !== undefined && price >= 0 ? price : undefined;
 });
+// โหลดตั้งแต่เปิดหน้าสินค้า กดขายสองครั้งติดกันแล้วบัญชีต้องพร้อม
+onMounted(() => { void bankAccounts.load(); });
 const payments = usePaymentForm(bankAccounts, { price: () => soldPrice.value, baseDate: () => form.date });
 const upload = useSlipUpload();
 const isUploadStep = ref(false);
@@ -109,7 +111,8 @@ const parseSoldDate = (key: string) => {
 };
 
 const validate = () => {
-  errors.price = soldPrice.value === undefined ? "กรุณากรอกราคาที่ขายได้จริง" : "";
+  errors.price = soldPrice.value === undefined ? "กรุณากรอกราคาที่ขายได้จริง"
+    : Number.isSafeInteger(toSatang(soldPrice.value)) ? "" : "ราคาสูงเกินกว่าที่ระบบรับได้ ตรวจว่าใส่ 0 เกินหรือไม่";
   // วันที่ในอนาคตทำให้ยอดไปโผล่ในเดือนที่ยังมาไม่ถึง
   errors.date = !parseSoldDate(form.date) ? "กรุณาเลือกวันที่ขาย" : form.date > toDateKey(new Date()) ? "วันที่ขายต้องไม่เกินวันนี้" : "";
   if (errors.date) isDateOpen.value = true;
@@ -161,8 +164,8 @@ const readSavedSale = async (orderId: string, sent: Parameters<typeof matchSaved
 
 const save = async () => {
   const item = product.value;
-  // หลังบันทึกแล้วกล่องเหลือแค่อัปโหลดสลิป กด Enter ต้องไม่บันทึกการขายซ้ำ
-  if (isSaving.value || isUploadStep.value || !item) return;
+  // หลังบันทึกแล้วกล่องเหลือแค่อัปโหลดสลิปหรือกำลังปิด กด Enter ต้องไม่บันทึกการขายซ้ำ
+  if (!isOpen.value || isSaving.value || isUploadStep.value || !item) return;
   if (!validate()) {
     await focusError();
     return;

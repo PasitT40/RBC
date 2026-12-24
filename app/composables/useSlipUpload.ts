@@ -27,12 +27,15 @@ export function useSlipUpload() {
   let job: SlipJob | null = null;
   let attempt = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** ออกจากหน้าไปแล้ว ไม่มีกล่องให้กดลองใหม่ */
+  let isGone = false;
 
   const fail = (error?: unknown) => {
     clearTimeout(timer);
     const isConnection = !error || /retry-limit-exceeded|unavailable/.test(String((error as { code?: unknown }).code ?? ""));
     reason.value = isConnection ? "" : toast.resolveErrorMessage(error);
     status.value = "failed";
+    if (isGone) later();
   };
 
   /** ครั้งก่อนอาจบันทึกไปแล้วแต่คำตอบหาย เลขรอบเปลี่ยนเพราะเราเอง ไม่ใช่เครื่องอื่น */
@@ -91,7 +94,11 @@ export function useSlipUpload() {
     current?.onDone(false);
   };
 
-  onBeforeUnmount(() => clearTimeout(timer));
+  // กดย้อนกลับระหว่างอัปโหลด งานยังเดินต่อ ถ้าไม่สำเร็จต้องยังบอกว่าไม่มีสลิป
+  onBeforeUnmount(() => {
+    isGone = true;
+    if (status.value === "failed") later();
+  });
 
   return { status, items, reason, start, retry: run, later };
 }

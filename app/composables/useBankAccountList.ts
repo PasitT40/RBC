@@ -6,9 +6,10 @@ export function useBankAccountList() {
   const accounts = shallowRef<BankAccountRecord[]>([]);
   const status = ref<"loading" | "ready" | "error">("loading");
   let latest = 0;
+  let firstLoad: Promise<void> | null = null;
 
   /** โหลดซ้ำเงียบ ๆ ถ้ามีรายการอยู่แล้ว โหลดซ้ำไม่สำเร็จก็ยังใช้รายการเดิม */
-  const load = async () => {
+  const run = async () => {
     const request = ++latest;
     if (status.value !== "ready") status.value = "loading";
     try {
@@ -21,6 +22,13 @@ export function useBankAccountList() {
       console.error("โหลดบัญชีรับเงินไม่สำเร็จ", error);
       if (status.value !== "ready") status.value = "error";
     }
+  };
+
+  /** เปิดกล่องระหว่างที่หน้ายังโหลดบัญชีอยู่ ให้รอคำขอเดิม ไม่ใช่เริ่มนับเวลาใหม่ */
+  const load = () => {
+    if (status.value === "ready") return run();
+    firstLoad ??= run().finally(() => { firstLoad = null; });
+    return firstLoad;
   };
 
   /** รอรายการบัญชีไม่เกินเวลาที่กำหนด โหลดไม่ทันก็ต้องบันทึกต่อได้ */
