@@ -8,6 +8,8 @@ import { toDateKey, toLocalDate } from "./salesPeriod";
 /** เงินหนึ่งก้อนในฟอร์ม ใช้ร่วมกันทั้งกล่องขายและกล่องแก้ข้อมูลรับเงิน */
 export type PaymentRow = {
   id: string;
+  /** มีอยู่ในการขายที่บันทึกแล้ว */
+  isSaved: boolean;
   method: PaymentMethod;
   /** undefined = ยังไม่ได้เลือกเอง ใช้บัญชีตั้งต้นของวิธีนั้น, null = ยังไม่ระบุบัญชี */
   accountId: string | null | undefined;
@@ -37,7 +39,7 @@ export type PaymentErrors = { isTotalWrong: boolean; rows: Record<string, RowErr
 export const isPaidLater = (method: PaymentMethod) => method === "CREDIT_CARD" || method === "COD";
 
 export const newPaymentRow = (over: Partial<PaymentRow> = {}): PaymentRow => ({
-  id: crypto.randomUUID(), method: "TRANSFER", accountId: undefined, savedAccount: null, amount: null,
+  id: crypto.randomUUID(), isSaved: false, method: "TRANSFER", accountId: undefined, savedAccount: null, amount: null,
   isReceived: !isPaidLater(over.method ?? "TRANSFER"), date: null, fee: "", tag: "", isDateGuess: false,
   slipFile: null, slipUrl: "", savedSlip: null, removesSlip: false, depositId: null, leavesDeposit: false,
   ...over,
@@ -45,6 +47,7 @@ export const newPaymentRow = (over: Partial<PaymentRow> = {}): PaymentRow => ({
 
 export const rowFromPayment = (payment: OrderPayment): PaymentRow => newPaymentRow({
   id: payment.id,
+  isSaved: true,
   method: payment.method,
   accountId: payment.account_id,
   savedAccount: payment.account_id && payment.account ? { id: payment.account_id, account: payment.account } : null,
@@ -56,11 +59,16 @@ export const rowFromPayment = (payment: OrderPayment): PaymentRow => newPaymentR
   depositId: payment.bank_deposit_id ?? null,
 });
 
-/** รับ "5,000" ได้ ว่าง = undefined และข้อความที่ไม่ใช่ตัวเลข = NaN */
+/**
+ * รับ "5000", "5,000.50" และเลขไทย ว่าง = undefined นอกนั้น = NaN
+ * ลูกน้ำต้องคั่นถูกหลัก "5,00" อาจตั้งใจพิมพ์ 500 หรือ 5,000 ก็ได้ จึงไม่เดาให้
+ */
 export const parseMoney = (value: unknown): number | undefined => {
-  const text = String(value ?? "").replace(/[,\s]/g, "");
-  return text ? Number(text) : undefined;
+  const text = String(value ?? "").trim().replace(/[๐-๙]/g, (digit) => String(digit.charCodeAt(0) - 0x0e50));
+  if (!text) return undefined;
+  return /^(\d+|\d{1,3}(,\d{3})+)(\.\d{0,2})?$/.test(text) ? Number(text.replaceAll(",", "")) : NaN;
 };
+export const MONEY_FORMAT_HINT = "ใส่เป็นตัวเลข เช่น 5,000 หรือ 5000.50";
 
 /** เติมก้อนมัดจำเฉพาะเมื่อยอดใช้ได้จริง ใช้แค่ยอดกับวันที่ ไม่แตะชื่อ เบอร์ หรือหมายเหตุของผู้จอง */
 export const buildDepositRows = (deposit: unknown, listPrice: unknown, reservedOn: string): PaymentRow[] | null => {
@@ -83,6 +91,8 @@ export const calcPayments = (rows: PaymentRow[], price: number | undefined) => {
   const total = amounts.reduce((sum, satang) => sum + satang, 0);
   return {
     amounts: amounts.map((satang) => satang / 100),
+    /** ก้อนที่อ่านยอดไม่ได้หรือเป็น 0 ถูกคิดเป็น 0 ก้อนสุดท้ายจึงเติมให้ครบพอดีได้ ทั้งที่ยังบันทึกไม่ได้ */
+    hasInvalid: target > 0 && rows.some((row, index) => (rows.length > 1 || (row.amount ?? "") !== "") && !(amounts[index]! > 0)),
     total: total / 100,
     difference: price === undefined ? 0 : (target - total) / 100,
   };
@@ -100,7 +110,10 @@ export const validatePayments = (rows: PaymentRow[], price: number | undefined, 
   rows.forEach((row, index) => {
     const found: RowErrors = {};
     const amount = amounts[index]!;
-    if (rows.length > 1 && price !== undefined && !(amount > 0)) found.amount = "ใส่จำนวนเงิน หรือลบก้อนนี้ออก";
+    const typed = parseMoney(row.amount);
+    if (Number.isNaN(typed)) found.amount = MONEY_FORMAT_HINT;
+    else if (typed !== undefined && !Number.isSafeInteger(toSatang(typed))) found.amount = "จำนวนเงินสูงเกินกว่าที่ระบบรับได้";
+    else if (rows.length > 1 && price !== undefined && !(amount > 0)) found.amount = "ใส่จำนวนเงิน หรือลบก้อนนี้ออก";
     if (row.isReceived) {
       const date = row.date ?? baseDate;
       if (row.date !== null || !hasBaseDateField) {
@@ -108,7 +121,7 @@ export const validatePayments = (rows: PaymentRow[], price: number | undefined, 
         else if (!isPaymentDate(date, today)) found.date = "กรุณาเลือกวันที่เงินเข้า";
       }
       const fee = parseMoney(row.fee) ?? 0;
-      if (!Number.isFinite(fee) || fee < 0) found.fee = "ค่าธรรมเนียมต้องเป็นตัวเลข";
+      if (!Number.isFinite(fee) || fee < 0) found.fee = `ค่าธรรมเนียม${MONEY_FORMAT_HINT}`;
       else if (toSatang(fee) > toSatang(amount)) found.fee = "ค่าธรรมเนียมต้องไม่เกินจำนวนเงินของก้อนนี้";
     }
     if (Object.keys(found).length) errors.rows[row.id] = found;

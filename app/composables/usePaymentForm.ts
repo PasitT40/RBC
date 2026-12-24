@@ -26,7 +26,7 @@ export function usePaymentForm(bankAccounts: BankAccountList, source: { price: (
   const isDetailed = ref(false);
   const errors = ref<PaymentErrors>(noErrors());
   const remembered = shallowRef<RememberedAccounts>({});
-  let untouched = "";
+  const untouched = ref("");
 
   const isEditing = Boolean(source.isEditing);
   const price = computed(source.price);
@@ -49,32 +49,55 @@ export function usePaymentForm(bankAccounts: BankAccountList, source: { price: (
     row.slipFile = null;
   };
 
+  const isUntouched = () => JSON.stringify(rows.value) === untouched.value;
+  const markUntouched = () => { untouched.value = JSON.stringify(rows.value); };
+
   const reset = (next: PaymentRow[] = [], detailed = false) => {
     rows.value.forEach(releaseSlip);
+    beforeCash.clear();
     rows.value = next;
     isDetailed.value = detailed;
     errors.value = noErrors();
     remembered.value = readRemembered();
-    untouched = JSON.stringify(next);
+    markUntouched();
   };
-  const isUntouched = () => JSON.stringify(rows.value) === untouched;
 
+
+  const beforeCash = new Map<string, Pick<PaymentRow, "isReceived" | "fee">>();
+  /** แก้ย้อนหลัง เงินที่เพิ่งเปลี่ยนเป็นเข้าแล้วเริ่มที่วันนี้เสมอ */
+  const receive = (row: PaymentRow, value: boolean) => {
+    if (value && !row.isReceived && isEditing) row.date = toDateKey(new Date());
+    row.isReceived = value;
+  };
+
+  /** ก้อนที่บันทึกไว้แล้ว เปลี่ยนวิธีรับเงินไม่ได้แปลว่าวันที่หรือค่าธรรมเนียมเปลี่ยน */
   const setMethod = (row: PaymentRow, method: PaymentMethod) => {
     if (row.method === method) return;
-    if (row.method === "CASH") row.accountId = undefined;
+    const wasCash = row.method === "CASH";
+    if (wasCash) row.accountId = undefined;
     row.method = method;
     // อยู่ในเงินก้อนเดียวกับรายการอื่น วันที่และสถานะต้องแก้ทั้งก้อน
     if (row.depositId && !row.leavesDeposit) return;
-    row.isReceived = !isPaidLater(method);
-    row.fee = "";
-    if (method === "CASH") releaseSlip(row);
+    if (method === "CASH") {
+      beforeCash.set(row.id, { isReceived: row.isReceived, fee: row.fee });
+      receive(row, true);
+      row.fee = "";
+      releaseSlip(row);
+    } else if (!row.isSaved) {
+      receive(row, !isPaidLater(method));
+      row.fee = "";
+    } else if (wasCash && beforeCash.has(row.id)) {
+      // แตะเงินสดพลาดแล้วเปลี่ยนกลับ เงินที่รออยู่ต้องไม่กลายเป็นเข้าแล้ว
+      const before = beforeCash.get(row.id)!;
+      receive(row, before.isReceived);
+      row.fee = before.fee;
+    }
   };
 
   const setReceived = (row: PaymentRow, value: boolean) => {
-    row.isReceived = value;
+    row.date = null;
+    receive(row, value);
     if (!value) row.fee = "";
-    // แก้ย้อนหลัง เงินเข้าวันนี้เป็นไปได้มากกว่าวันที่ขาย
-    row.date = value && isEditing ? toDateKey(new Date()) : null;
     row.isDateGuess = false;
     clearError(row, "date");
   };
@@ -147,7 +170,7 @@ export function usePaymentForm(bankAccounts: BankAccountList, source: { price: (
 
   return {
     rows, isDetailed, errors, price, baseDate, amounts, isEditing, bankAccounts, canAdd,
-    accountIdOf, defaultAccount, reset, isUntouched, setMethod, setReceived, clearError, addRow, removeRow, fillRest,
+    accountIdOf, defaultAccount, reset, isUntouched, markUntouched, setMethod, setReceived, clearError, addRow, removeRow, fillRest,
     setSlip, removeSlip, validate, waitForAccounts, toInputs, slipChanges, remember,
   };
 }

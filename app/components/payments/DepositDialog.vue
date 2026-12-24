@@ -3,7 +3,7 @@ import type { OrderPayment, OrderRecord } from "~/composables/firestore/types";
 import type { BankAccountList } from "~/composables/useBankAccountList";
 import { formatDateShort, formatMoney } from "~/utils/format";
 import { BANK_LABELS, PAYMENT_METHOD_LABELS, toSatang } from "~/utils/payments";
-import { accountLabel, parseMoney } from "~/utils/paymentForm";
+import { MONEY_FORMAT_HINT, accountLabel, parseMoney } from "~/utils/paymentForm";
 import { toDateKey } from "~/utils/salesPeriod";
 
 export type DepositItem = { order: OrderRecord; payment: OrderPayment };
@@ -84,7 +84,7 @@ const save = async () => {
   errors.accountId = account ? "" : "กรุณาเลือกบัญชีที่เงินเข้า";
   errors.actual = isActualValid.value ? ""
     : actual.value !== undefined && toSatang(actual.value) > toSatang(total.value) ? `ยอดที่เข้าจริงต้องไม่เกิน${isEditing.value ? "ยอดเต็ม" : "ยอดที่รอ"} ${formatMoney(total.value)} บาท`
-      : "กรุณากรอกยอดที่เข้าบัญชีจริง";
+      : Number.isNaN(actual.value) ? MONEY_FORMAT_HINT : "กรุณากรอกยอดที่เข้าบัญชีจริง";
   if (!account || errors.date || errors.actual) {
     await nextTick();
     panel.value?.querySelector<HTMLElement>(".rbc-err input, .rbc-err select")?.focus();

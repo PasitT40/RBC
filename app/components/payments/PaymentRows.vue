@@ -82,14 +82,15 @@ const remove = (row: PaymentRow) => {
 const pickSlip = (row: PaymentRow, file: File) => setSlip(row, file);
 
 const totalText = computed(() => {
-  const { total, difference } = amounts.value;
+  const { total, difference, hasInvalid } = amounts.value;
   if (price.value === undefined) return "ใส่ราคาที่ขายได้จริงก่อน ระบบจะคิดยอดให้";
+  if (hasInvalid) return "จำนวนเงินบางก้อนยังไม่ถูกต้อง ตรวจแต่ละก้อนก่อนบันทึก";
   if (!difference) return `รวม ${formatMoney(total)} บาท ครบตามราคาขาย`;
   return difference > 0
     ? `ยอดรับเงินรวม ${formatMoney(total)} บาท ยังขาด ${formatMoney(difference)} บาท จากราคาขาย ${formatMoney(price.value)} บาท`
     : `ยอดรับเงินรวม ${formatMoney(total)} บาท เกินราคาขาย ${formatMoney(-difference)} บาท`;
 });
-const totalTone = computed(() => (price.value !== undefined && !amounts.value.difference ? "ok" : errors.value.isTotalWrong ? "err" : "warn"));
+const totalTone = computed(() => (price.value !== undefined && !amounts.value.difference && !amounts.value.hasInvalid ? "ok" : errors.value.isTotalWrong ? "err" : "warn"));
 </script>
 
 <template>
