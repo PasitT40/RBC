@@ -262,7 +262,7 @@
 
 ## 11. ขึ้น dev และ production (24 ธ.ค. 2026)
 
-Deploy จาก `feat/bo-polish` ที่ `8f66e7e` ยังไม่ merge เข้า `main` และยังไม่ขึ้น RBC-Store
+Deploy จาก `feat/bo-polish` ที่ `8f66e7e` แล้ว merge เข้า `main` ในวันเดียวกัน ตอนนั้นยังไม่ขึ้น RBC-Store
 
 **Dev:** ทดสอบด้วย login และ Firebase จริง ทั้งเพิ่มสินค้าพร้อมรูป เพิ่มรูปต่อ จองแบบมีและไม่มีข้อมูล แก้และยกเลิกจอง ขาย ยกเลิกการขาย ลบ และกู้คืน ยอดก่อนและหลังเท่ากัน ข้อมูลผู้จองถูกลบเมื่อขายหรือยกเลิก
 
@@ -282,7 +282,5 @@ Deploy จาก `feat/bo-polish` ที่ `8f66e7e` ยังไม่ merge �
 - หลังบ้าน: Firebase Hosting ของ `ratchaburi-camera-prod` เลือก Rollback ไปเวอร์ชันก่อนหน้า คง rules ไว้
 - API: deploy จาก `39b25c3` ซึ่งใกล้เคียงกับรุ่นที่ใช้ก่อนหน้า ไม่ใช่ `main`
 - คำค้น: `--restore .data/backups/product-search_ratchaburi-camera-prod_2026-12-24T04-20-12-456Z.json --execute`
-
-**ห้าม deploy production จาก `main` จนกว่าจะ merge งานนี้** เพราะจะพาหลังบ้านและ API กลับไปรุ่นเก่า
 
 **ยังไม่ได้ทดสอบ:** Safari, มือถือจริง และการขายหรือจองบน production
