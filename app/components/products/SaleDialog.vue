@@ -167,8 +167,8 @@ const readSavedSale = async (orderId: string, sent: Parameters<typeof matchSaved
   };
 };
 
-const firstSaveText = ({ price, first }: Sale, missingSlips: number) => [
-  `การขายนี้บันทึกสำเร็จตั้งแต่กดครั้งแรก (ราคา ${formatMoney(price)} บาท)`,
+const firstSaveText = (name: string, { price, first }: Sale, missingSlips: number) => [
+  `การขาย ${name} บันทึกสำเร็จตั้งแต่กดครั้งแรก (ราคา ${formatMoney(price)} บาท)`,
   first?.isSame ? "" : "ที่แก้หลังจากนั้นไม่ได้บันทึก ตรวจที่หน้ารายงาน",
   missingSlips ? `สลิป ${missingSlips} รูปยังไม่ได้แนบ แนบได้ที่หน้ารายงาน` : "",
 ].filter(Boolean).join("<br>");
@@ -240,7 +240,7 @@ const save = async () => {
     const finish = (isSlipSaved?: boolean) => {
       isOpen.value = false;
       if (isCleanupFailed) warnFailed("บันทึกการขายแล้ว", reservationId!);
-      if (sale.first) toast.warning(firstSaveText(sale, sale.first.skippedSlips + (isSlipSaved === false ? slips.length : 0)));
+      if (sale.first) toast.warning(firstSaveText(item.name, sale, sale.first.skippedSlips + (isSlipSaved === false ? slips.length : 0)));
       else if (isSlipSaved === false) toast.success("บันทึกการขายแล้ว ยังไม่มีสลิป แนบทีหลังได้ที่หน้ารายงาน", copyAction);
       else if (!isCleanupFailed) toast.success(`${savedText.value}${isSlipSaved ? " · แนบสลิปแล้ว" : ""}`, copyAction);
     };
