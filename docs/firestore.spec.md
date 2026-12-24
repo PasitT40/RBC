@@ -248,6 +248,13 @@ Rules:
 - `bank` and `holder_type` cannot change after creation, because past payments are grouped by the current account
 - accounts cannot be deleted; set `is_active = false`
 
+Yearly summary against the bank reporting limits (`REPORTING_*` in `app/utils/payments.ts`, checked 24 Dec 2026):
+- two alternative conditions, both inclusive: 3,000 times or more; or 400 times or more and 2,000,000 baht or more in total
+- 1 January to 31 December, all accounts of one holder at one bank combined; payments through a card machine count one by one at the amount paid
+- so `CREDIT_CARD` counts per payment before the fee; other methods count per bank credit, net
+- sources: [Revenue Code section 3 septdecies](https://rd.go.th/5951.html), [Revenue Department Q&A](https://www.rd.go.th/fileadmin/download/Q%26A_271162.pdf), [Ministerial Regulation 355, clauses 1, 2 and 4](https://www.rd.go.th/fileadmin/user_upload/kormor/newlaw/mr355.pdf)
+- a ministerial regulation may raise the figures; it was not established that none has. Being reported does not by itself mean tax is owed
+
 ### reservations
 Path:
 - `reservations/{autoId}` (owner only)

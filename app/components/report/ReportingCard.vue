@@ -76,7 +76,7 @@ const groups = computed(() => {
       <select v-model="year" class="rbc-select year" aria-label="ปี"><option v-for="item in years" :key="item" :value="item">ปี {{ item + 543 }}</option></select>
     </div>
     <div class="rbc-card__body rbc-stack intro">
-      <UiNotice tone="warn">{{ REPORTING_COPY.rule }}<template v-if="REPORTING_COPY.isProvisional"><br><b>{{ REPORTING_COPY.provisionalNote }}</b></template></UiNotice>
+      <UiNotice>{{ REPORTING_COPY.rule }}<br>{{ REPORTING_COPY.note }} <a class="rbc-link" :href="REPORTING_COPY.source.url" target="_blank" rel="noopener noreferrer">{{ REPORTING_COPY.source.label }}<span class="rbc-sr"> (เปิดแท็บใหม่)</span></a></UiNotice>
       <UiNotice>{{ REPORTING_COPY.disclaimer }}</UiNotice>
     </div>
 

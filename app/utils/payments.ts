@@ -19,8 +19,13 @@ export const MAX_PAYMENTS_PER_ORDER = 10;
 export const MAX_DEPOSIT_ORDERS = 50;
 export const MAX_PAYMENT_MONTHS = 12;
 
-// TO BE VERIFIED against Revenue Code section 3 septdecies (มาตรา 3 สัตตรส) before any of this is shown on screen.
-// Both limits are treated as inclusive: per bank and holder, per calendar year.
+// When a bank must report a holder to the Revenue Department. Two alternative conditions, both inclusive:
+// REPORTING_COUNT_ALONE times, or REPORTING_COUNT_WITH_AMOUNT times together with REPORTING_AMOUNT_WITH_COUNT baht.
+// Per bank and holder, 1 January to 31 December. Card machine payments count one by one at the amount paid.
+// Checked 24 Dec 2026. A ministerial regulation may raise the figures; it was not established that none has.
+// - Revenue Code section 3 septdecies (มาตรา 3 สัตตรส): https://rd.go.th/5951.html
+// - Revenue Department Q&A: https://www.rd.go.th/fileadmin/download/Q%26A_271162.pdf
+// - Ministerial Regulation 355, clauses 1, 2 and 4: https://www.rd.go.th/fileadmin/user_upload/kormor/newlaw/mr355.pdf
 export const REPORTING_COUNT_ALONE = 3000;
 export const REPORTING_COUNT_WITH_AMOUNT = 400;
 export const REPORTING_AMOUNT_WITH_COUNT = 2_000_000;
@@ -29,14 +34,11 @@ export const REPORTING_NEAR_RATIO = 0.8;
 
 export type ReportingLevel = "empty" | "below" | "near" | "reached";
 const formatCount = (value: number) => value.toLocaleString("en-US");
-/**
- * PROVISIONAL: every sentence about the reporting limits lives here and nowhere else.
- * The figures have only been confirmed from a news article, not from the statute.
- */
+/** Every sentence about the reporting limits lives here and in describeReporting, nowhere else. */
 export const REPORTING_COPY = {
-  isProvisional: true,
-  provisionalNote: "ตัวเลขเกณฑ์นี้อ้างอิงจากข่าว ยังไม่ได้ตรวจกับตัวบทกฎหมาย ใช้ดูคร่าว ๆ เท่านั้น",
   rule: `ธนาคารส่งข้อมูลให้กรมสรรพากรเมื่อบัญชีของเจ้าของคนเดียวกันในธนาคารเดียวกัน มีเงินเข้าในหนึ่งปี ${formatCount(REPORTING_COUNT_ALONE)} ครั้งขึ้นไป หรือ ${formatCount(REPORTING_COUNT_WITH_AMOUNT)} ครั้งขึ้นไปและยอดรวม ${formatCount(REPORTING_AMOUNT_WITH_COUNT)} บาทขึ้นไป`,
+  note: "การถูกส่งข้อมูลไม่ได้แปลว่าต้องเสียภาษีเสมอไป และเกณฑ์อาจเปลี่ยนได้ภายหลัง",
+  source: { label: "ดูเกณฑ์จากกรมสรรพากร", url: "https://rd.go.th/5951.html" },
   disclaimer: "นับเฉพาะเงินจากการขายในระบบ ธนาคารนับเงินเข้าอื่นด้วย และไม่ใช่คำแนะนำด้านภาษี",
   levels: { empty: "ยังไม่มีเงินเข้า", below: "ยังไม่ถึงเกณฑ์", near: "ใกล้ถึงเกณฑ์", reached: "ถึงเกณฑ์แล้ว" } satisfies Record<ReportingLevel, string>,
 };
@@ -278,7 +280,7 @@ export const getReportingLevel = (count: number, amount: number): ReportingLevel
   return isNear ? "near" : "below";
 };
 
-/** บอกว่าเหลืออีกเท่าไรจึงถึงเกณฑ์ มีสองทาง: จำนวนครั้งกับยอดพร้อมกัน หรือจำนวนครั้งอย่างเดียว (ชั่วคราวเหมือน REPORTING_COPY) */
+/** บอกว่าเหลืออีกเท่าไรจึงถึงเกณฑ์ มีสองทาง: จำนวนครั้งกับยอดพร้อมกัน หรือจำนวนครั้งอย่างเดียว */
 export const describeReporting = (count: number, amount: number): string => {
   if (!count) return "";
   const { reachesCountAlone, reachesCountAndAmount } = checkReportingLimits(count, amount);

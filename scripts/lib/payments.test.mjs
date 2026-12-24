@@ -556,7 +556,6 @@ test("the reporting level warns at 80% of either condition", () => {
   assert.equal(pay.getReportingLevel(399, 5_000_000), "near");
   assert.equal(pay.getReportingLevel(400, 2_000_000), "reached");
   assert.equal(pay.getReportingLevel(3000, 1), "reached");
-  assert.ok(pay.REPORTING_COPY.isProvisional);
   for (const figure of ["3,000", "400", "2,000,000"]) assert.ok(pay.REPORTING_COPY.rule.includes(figure));
 });
 
