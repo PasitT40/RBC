@@ -135,9 +135,11 @@ const groups = computed(() => {
   .rbc-card__body { padding: 14px; }
   .desktop { display: none; }
   .phone { display: block; }
-  .phone li { display: grid; gap: 8px; padding: 14px; border-top: 1px solid var(--rbc-line); }
+  .phone li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 14px; border-top: 1px solid var(--rbc-line); }
   .phone__top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-  .phone__top > div { min-width: 0; }
+  .phone__top > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .phone__top .rbc-badge { flex: none; }
+  .phone .meter { min-width: 0; white-space: normal; }
   .foot { padding: 12px 14px; }
 }
 </style>
