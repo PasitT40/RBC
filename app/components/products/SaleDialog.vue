@@ -51,8 +51,12 @@ const upload = useSlipUpload();
 const isUploadStep = ref(false);
 const savedText = ref("");
 
-/** สร้างครั้งเดียวต่อการเปิดกล่อง กดซ้ำหลังเน็ตหลุดจะได้รู้ว่าเป็นการขายเดิม */
+/** กดซ้ำหลังเน็ตหลุดต้องใช้เลขเดิม จะได้รู้ว่าเป็นการขายเดิม */
 let saleKey = "";
+/** สินค้าที่กดบันทึกแล้วยังไม่รู้ผล ปิดกล่องแล้วเปิดใหม่ก็ยังต้องใช้เลขเดิม */
+const unsettledKeys = new Map<string, string>();
+/** ข้อความของการกดครั้งก่อนต้องไม่ค้างอยู่คู่กับผลของครั้งใหม่ */
+let hideLastError = () => {};
 
 const isReserved = computed(() => product.value?.status === "RESERVED");
 const reservation = computed(() => props.reservations.find(product.value));
@@ -70,7 +74,7 @@ watch(reservation, () => {
 
 const open = (target: ProductRecord) => {
   product.value = target;
-  saleKey = crypto.randomUUID();
+  saleKey = unsettledKeys.get(target.id) ?? crypto.randomUUID();
   form.price = typeof target.sell_price === "number" ? String(target.sell_price) : "";
   form.date = toDateKey(new Date());
   form.channel = "";
@@ -140,7 +144,9 @@ const focusError = async () => {
 
 type Sale = {
   price: number; soldAt: unknown; channel: string; previousStatus: ProductRecord["status"];
-  payments: OrderPaymentInput[]; rev: number; slips: SavePaymentSlipsInput["slips"]; note: string;
+  payments: OrderPaymentInput[]; rev: number; slips: SavePaymentSlipsInput["slips"];
+  /** บันทึกไว้แล้วตั้งแต่ครั้งแรก และไม่ตรงกับที่กดครั้งนี้ทั้งหมด */
+  first?: { isSame: boolean; skippedSlips: number };
 };
 const CANCELLED_SALE = "Order id already exists with non-confirmed state";
 
@@ -157,12 +163,15 @@ const readSavedSale = async (orderId: string, sent: Parameters<typeof matchSaved
     payments: saved.payments ?? [],
     rev: saved.payments_rev ?? 0,
     slips,
-    note: isSame && !skippedSlips ? "" : [
-      isSame ? "บันทึกการขายแล้ว" : `การขายนี้บันทึกไว้แล้วตั้งแต่ครั้งแรก ราคา ${formatMoney(saved.sold_price)} บาท ที่แก้หลังจากนั้นไม่ถูกบันทึก ตรวจอีกครั้งที่หน้ารายงาน`,
-      skippedSlips ? `สลิป ${skippedSlips} รูปยังไม่ได้แนบ เพราะไม่ตรงกับเงินที่บันทึกไว้` : "",
-    ].filter(Boolean).join(" · "),
+    first: isSame && !skippedSlips ? undefined : { isSame, skippedSlips },
   };
 };
+
+const firstSaveText = ({ price, first }: Sale, missingSlips: number) => [
+  `การขายนี้บันทึกสำเร็จตั้งแต่กดครั้งแรก (ราคา ${formatMoney(price)} บาท)`,
+  first?.isSame ? "" : "ที่แก้หลังจากนั้นไม่ได้บันทึก ตรวจที่หน้ารายงาน",
+  missingSlips ? `สลิป ${missingSlips} รูปยังไม่ได้แนบ แนบได้ที่หน้ารายงาน` : "",
+].filter(Boolean).join("<br>");
 
 const save = async () => {
   const item = product.value;
@@ -174,6 +183,7 @@ const save = async () => {
   }
 
   const reservationId = item.reservation_id;
+  hideLastError();
   isSaving.value = true;
   try {
     await payments.waitForAccounts();
@@ -183,10 +193,11 @@ const save = async () => {
       return;
     }
     const sent = { price: soldPrice.value!, soldAt: parseSoldDate(form.date)!, channel: form.channel, payments: payments.toInputs(), slips: payments.slipChanges() };
+    unsettledKeys.set(item.id, saleKey);
     const result = await confirmSale({
       productId: item.id, sold_price: sent.price, sold_at: sent.soldAt, sold_channel: sent.channel, payments: sent.payments, idempotencyKey: saleKey,
     });
-    let sale: Sale = { ...sent, previousStatus: item.status ?? "ACTIVE", rev: 1, note: "" };
+    let sale: Sale = { ...sent, previousStatus: item.status ?? "ACTIVE", rev: 1 };
     let isCleanupFailed = result.cleanup === "failed" && Boolean(reservationId);
     if (!result.applied) {
       try {
@@ -194,7 +205,7 @@ const save = async () => {
       } catch (error) {
         if ((error as Error)?.message === CANCELLED_SALE) throw error;
         console.error("โหลดการขายที่บันทึกไว้แล้วไม่สำเร็จ", error);
-        toast.warning("บันทึกการขายแล้ว แต่ยังโหลดรายการกลับมาไม่ได้ ตรวจอินเทอร์เน็ตแล้วกดบันทึกอีกครั้ง ระบบจะไม่บันทึกซ้ำ");
+        hideLastError = toast.warning("การขายนี้บันทึกแล้ว แต่ยังเปิดดูข้อมูลไม่ได้<br>ตรวจอินเทอร์เน็ต แล้วกด “บันทึกการขาย” อีกครั้ง ระบบจะไม่บันทึกซ้ำ");
         return;
       }
       // ครั้งที่บันทึกสำเร็จหยุดก่อนถึงขั้นลบข้อมูลผู้จอง
@@ -205,6 +216,7 @@ const save = async () => {
         });
       }
     }
+    unsettledKeys.delete(item.id);
     const { payments: received, slips } = sale;
     const summary = summarizeSavedPayments(received, bankAccounts.accounts.value);
     payments.remember(received);
@@ -228,7 +240,7 @@ const save = async () => {
     const finish = (isSlipSaved?: boolean) => {
       isOpen.value = false;
       if (isCleanupFailed) warnFailed("บันทึกการขายแล้ว", reservationId!);
-      if (sale.note) toast.warning(isSlipSaved === false ? `${sale.note} · สลิปแนบทีหลังได้ที่หน้ารายงาน` : sale.note);
+      if (sale.first) toast.warning(firstSaveText(sale, sale.first.skippedSlips + (isSlipSaved === false ? slips.length : 0)));
       else if (isSlipSaved === false) toast.success("บันทึกการขายแล้ว ยังไม่มีสลิป แนบทีหลังได้ที่หน้ารายงาน", copyAction);
       else if (!isCleanupFailed) toast.success(`${savedText.value}${isSlipSaved ? " · แนบสลิปแล้ว" : ""}`, copyAction);
     };
@@ -251,8 +263,11 @@ const save = async () => {
   } catch (error) {
     console.error("บันทึกการขายไม่สำเร็จ", error);
     // เลขเดิมใช้ไม่ได้อีก กดบันทึกครั้งต่อไปต้องเป็นการขายใหม่
-    if ((error as Error)?.message === CANCELLED_SALE) saleKey = crypto.randomUUID();
-    toast.error(error, "บันทึกการขายไม่สำเร็จ");
+    if ((error as Error)?.message === CANCELLED_SALE) {
+      saleKey = crypto.randomUUID();
+      unsettledKeys.delete(item.id);
+    }
+    hideLastError = toast.error(error, "บันทึกการขายไม่สำเร็จ");
   } finally {
     isSaving.value = false;
   }

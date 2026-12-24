@@ -22,6 +22,8 @@ const toast = useAppToast();
 const items = shallowRef<DepositItem[]>([]);
 const isOpen = ref(false);
 const isSaving = ref(false);
+/** ข้อความของการกดครั้งก่อนต้องไม่ค้างอยู่คู่กับผลของครั้งใหม่ */
+let hideLastError = () => {};
 const isEditing = ref(false);
 const isMixed = ref(false);
 const form = reactive({ date: "", accountId: "", actual: "" });
@@ -99,6 +101,7 @@ const save = async () => {
     targets.set(order.id, target);
   }
 
+  hideLastError();
   isSaving.value = true;
   try {
     const { applied } = await confirmBankDeposit({ bankDepositId, accountId: form.accountId, account, receivedDate: form.date, totalFee: fee.value, targets: [...targets.values()] });
@@ -117,7 +120,7 @@ const save = async () => {
       }[(error as Error).message] ?? "รายการที่ทำเครื่องหมายไว้ถูกแก้จากที่อื่นไปแล้ว";
     } else {
       isResultUnknown = true;
-      toast.error(error, isEditing.value ? "แก้เงินทั้งก้อนไม่สำเร็จ" : "ยืนยันเงินเข้าไม่สำเร็จ");
+      hideLastError = toast.error(error, isEditing.value ? "แก้เงินทั้งก้อนไม่สำเร็จ" : "ยืนยันเงินเข้าไม่สำเร็จ");
     }
   } finally {
     isSaving.value = false;

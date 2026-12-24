@@ -88,30 +88,42 @@ export function useAppToast() {
     return fallback;
   };
 
-  // มือถือมีแถบบันทึกและปุ่มของกล่องอยู่ล่างจอ ข้อความจึงขึ้นด้านบนแทนเพื่อไม่ให้บังปุ่ม
-  const isPhone = () => window.matchMedia("(max-width: 720px)").matches;
+  // มือถือมีแถบบันทึกอยู่ล่างจอ และกล่องมีปุ่มอยู่ด้านล่าง ข้อความจึงขึ้นด้านบนแทนเพื่อไม่ให้บังปุ่ม
+  const isTop = () => window.matchMedia("(max-width: 720px)").matches || Boolean(document.querySelector(".v-overlay--active .rbc-dialog"));
 
+  /** คืนฟังก์ชันสำหรับซ่อนข้อความนี้ก่อนหมดเวลา */
   const show = (kind: "success" | "error" | "warning", message: string, icon: string, action?: ToastAction) => {
-    toast[kind]({
-      title: "",
-      message: toSafeHtml(message),
-      icon: `mdi ${icon}`,
-      position: isPhone() ? "topCenter" : "bottomCenter",
-      // ข้อความที่ต้องอ่านหรือกดต่อต้องค้างนานกว่าข้อความสำเร็จ
-      timeout: action ? 12000 : kind === "success" ? 3500 : 7000,
-      ...(action
-        ? {
-            buttons: [[
-              `<button type="button">${toSafeHtml(action.label)}</button>`,
-              (instance: any, element: any) => {
-                instance.hide({}, element);
-                action.run();
-              },
-              false,
-            ]],
-          }
-        : {}),
-    } as any);
+    let element: HTMLDivElement | null = null;
+    let isHidden = false;
+    // รอให้กล่องที่เพิ่งสั่งปิดปิดก่อน จึงจะรู้ว่ายังมีกล่องเปิดอยู่หรือไม่
+    void nextTick(() => {
+      if (isHidden) return;
+      toast[kind]({
+        onOpening: (_settings: unknown, opened: HTMLDivElement) => { element = opened; },
+        title: "",
+        message: toSafeHtml(message),
+        icon: `mdi ${icon}`,
+        position: isTop() ? "topCenter" : "bottomCenter",
+        // ข้อความที่ต้องอ่านหรือกดต่อต้องค้างนานกว่าข้อความสำเร็จ
+        timeout: action ? 12000 : kind === "success" ? 3500 : 7000,
+        ...(action
+          ? {
+              buttons: [[
+                `<button type="button">${toSafeHtml(action.label)}</button>`,
+                (instance: any, element: any) => {
+                  instance.hide({}, element);
+                  action.run();
+                },
+                false,
+              ]],
+            }
+          : {}),
+      } as any);
+    });
+    return () => {
+      isHidden = true;
+      if (element?.isConnected && !element.classList.contains("iziToast-closing")) toast.hide({}, element);
+    };
   };
 
   const success = (message: string, action?: ToastAction) => show("success", message, "mdi-check", action);
@@ -120,7 +132,7 @@ export function useAppToast() {
   /** ถ้าส่ง fallback มาด้วย จะขึ้นต้นด้วยสิ่งที่ทำไม่สำเร็จ แล้วตามด้วยสาเหตุ */
   const error = (input: unknown, fallback?: string) => {
     const reason = resolveErrorMessage(input, fallback);
-    show("error", fallback && reason !== fallback ? `${fallback}: ${reason}` : reason, "mdi-alert-circle-outline");
+    return show("error", fallback && reason !== fallback ? `${fallback}: ${reason}` : reason, "mdi-alert-circle-outline");
   };
 
   return { success, warning, error, resolveErrorMessage };
