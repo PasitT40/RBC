@@ -11,6 +11,7 @@ import { MAX_DEPOSIT_ORDERS, buildPaymentFields, derivePaymentFields, isPaymentD
 
 const MAX_RECEIVED_ORDERS = 5000;
 const MAX_PENDING_ORDERS = 1000;
+const MAX_CANCELLED_ORDERS = 1000;
 
 /** The message is shown to the owner; orderIds lets the page mark the rows that failed. */
 const paymentError = (message: string, orderIds: string[]) => Object.assign(new Error(message), { orderIds });
@@ -304,6 +305,16 @@ export function useOrdersFirestore() {
     return { items: snap.docs.map((d) => ({ id: d.id, ...d.data() } as OrderRecord)), truncated: snap.size >= MAX_PENDING_ORDERS };
   };
 
+  /**
+   * Cancelled sales that still hold payment data, whatever the period. One equality filter needs no composite
+   * index, and it also finds a slip on money that never arrived, which has no payment month.
+   */
+  const getCancelledPaymentOrders = async (): Promise<PaymentOrdersResult> => {
+    const snap = await getDocs(query(collection($db, "orders"), where("status", "==", "CANCELLED"), limit(MAX_CANCELLED_ORDERS)));
+    const items = snap.docs.map((d) => ({ id: d.id, ...d.data() } as OrderRecord));
+    return { items: items.filter((order) => order.payments?.length), truncated: snap.size >= MAX_CANCELLED_ORDERS };
+  };
+
   // Payment edits compare payments_rev, not updated_at: a cost edit also changes updated_at.
   const saveOrderPayments = async (input: SaveOrderPaymentsInput) => {
     const { fields, previousSlips } = await runTransaction($db, async (tx) => {
@@ -359,24 +370,32 @@ export function useOrdersFirestore() {
       return [paymentId, upload.status === "fulfilled" ? upload.value : null];
     }));
 
+    let replaced: string[] = [];
     const save = () => runTransaction($db, async (tx) => {
       const oRef = doc($db, "orders", orderId);
       const oSnap = await tx.get(oRef);
       if (!oSnap.exists()) throw new Error("Order not found");
       const order = oSnap.data() as OrderRecord;
-      if (order.status !== "CONFIRMED" && uploaded.length) throw new Error("Order is not confirmed");
       const rev = order.payments_rev ?? 0;
       const current = order.payments ?? [];
+      // The SDK runs this again when the commit went through but its answer was lost.
+      const isSaved = rev === expectedRev + 1 && slips.every(({ paymentId }) => {
+        const payment = current.find(({ id }) => id === paymentId);
+        return payment && (payment.slip_path ?? null) === pathByPayment.get(paymentId);
+      });
+      if (isSaved) return derivePaymentFields(current, rev);
+      if (order.status !== "CONFIRMED" && uploaded.length) throw new Error("Order is not confirmed");
       if (rev !== expectedRev || slips.some(({ paymentId }) => !current.some(({ id }) => id === paymentId))) throw new Error("Payments have changed");
 
       const next = derivePaymentFields(current.map((payment) => (pathByPayment.has(payment.id)
         ? { ...payment, slip_path: pathByPayment.get(payment.id) ?? null }
         : payment)), rev + 1);
       tx.update(oRef, { ...next, updated_at: serverTimestamp() });
-      return { fields: next, replaced: listSlipPaths(current.filter((payment) => pathByPayment.has(payment.id))) };
+      replaced = listSlipPaths(current.filter((payment) => pathByPayment.has(payment.id)));
+      return next;
     });
 
-    const { fields, replaced } = await save().catch(async (error) => {
+    const fields = await save().catch(async (error) => {
       await discardUploads(orderId, uploaded);
       throw error;
     });
@@ -445,6 +464,7 @@ export function useOrdersFirestore() {
     getReceivedPaymentOrders: (fromMonth: string, toMonth: string) =>
       track(() => getReceivedPaymentOrders(fromMonth, toMonth), "กำลังโหลดเงินเข้าบัญชี...", { blocking: false }),
     getPendingPaymentOrders: () => track(getPendingPaymentOrders, "กำลังโหลดรายการรอเงินเข้า...", { blocking: false }),
+    getCancelledPaymentOrders: () => track(getCancelledPaymentOrders, "กำลังโหลดการขายที่ยกเลิก...", { blocking: false }),
     saveOrderPayments: (input: SaveOrderPaymentsInput) => track(() => saveOrderPayments(input), "กำลังบันทึกการรับเงิน..."),
     // Not blocking: an upload on a weak connection can take minutes, and the sale is already saved.
     savePaymentSlips: (input: SavePaymentSlipsInput) => track(() => savePaymentSlips(input), "กำลังบันทึกสลิป...", { blocking: false }),

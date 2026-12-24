@@ -2,6 +2,8 @@
 import SlipPickButton from "./SlipPickButton.vue";
 import { describeSlipReadError, type PaymentRow } from "~/utils/paymentForm";
 
+/** การขายที่ยกเลิกแล้ว ดูและลบได้อย่างเดียว */
+const props = defineProps<{ removeOnly?: boolean }>();
 const emit = defineEmits<{ (e: "pick", row: PaymentRow, file: File): void; (e: "remove", row: PaymentRow): void }>();
 
 /** SDK ลองซ้ำเองนานสองนาทีก่อนจะยอมแพ้ นานเกินไปสำหรับคนที่รอดูรูป */
@@ -78,7 +80,7 @@ onBeforeUnmount(release);
     <p class="rbc-hint">เก็บไว้เป็นหลักฐานของร้าน เปิดดูได้เฉพาะเจ้าของร้านที่เข้าสู่ระบบ ระบบไม่ตรวจสลิปปลอมและไม่อ่านยอดจากรูป</p>
     <template #footer>
       <UiButton class="rbc-grow" variant="ghost" icon="mdi-trash-can-outline" @click="remove">ลบสลิป</UiButton>
-      <SlipPickButton @pick="replace">เปลี่ยนรูป</SlipPickButton>
+      <SlipPickButton v-if="!props.removeOnly" @pick="replace">เปลี่ยนรูป</SlipPickButton>
       <UiButton data-close variant="primary" @click="close">ปิด</UiButton>
     </template>
   </UiDialog>

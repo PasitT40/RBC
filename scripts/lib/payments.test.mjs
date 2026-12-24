@@ -589,8 +589,8 @@ test("the yearly summary says what is left for either limit", () => {
 
 test("a single payment follows the price and the last one takes the rest", () => {
   const single = [form.newPaymentRow()];
-  assert.deepEqual(form.calcPayments(single, 24999.99), { amounts: [24999.99], total: 24999.99, difference: 0 });
-  assert.deepEqual(form.calcPayments(single, undefined), { amounts: [0], total: 0, difference: 0 });
+  assert.deepEqual(form.calcPayments(single, 24999.99), { amounts: [24999.99], hasInvalid: false, total: 24999.99, difference: 0 });
+  assert.deepEqual(form.calcPayments(single, undefined), { amounts: [0], hasInvalid: false, total: 0, difference: 0 });
   const split = [form.newPaymentRow({ amount: "5,000" }), form.newPaymentRow({ method: "COD" })];
   assert.deepEqual(form.calcPayments(split, 25000).amounts, [5000, 20000]);
   assert.equal(split[1].isReceived, false);
@@ -740,6 +740,7 @@ test("a slip saved with a lost answer is recognised, another device's slip is no
   const mine = [{ paymentId: "p1", file: slip(), uploadKey: "11111111-aaaa" }, { paymentId: "p2", file: null }];
   db.hooks.afterCommit = () => { throw new Error("connection lost"); };
   await assert.rejects(saveSlips("a", 1, mine), /connection lost/);
+  await new Promise((resolve) => { setTimeout(resolve, 5); }); // the file name also holds the time
   await assert.rejects(saveSlips("a", 1, mine), /Payments have changed/);
   const order = await orders.getOrder("o-a");
   assert.equal(form.areSlipsSaved(order, 1, mine), true);
@@ -750,4 +751,58 @@ test("a slip saved with a lost answer is recognised, another device's slip is no
   assert.equal(form.areSlipsSaved(order, 1, [{ ...mine[0], uploadKey: "22222222-bbbb" }]), false);
   assert.equal(form.areSlipsSaved(order, 1, [{ paymentId: "p1", file: null }]), false);
   assert.equal(form.areSlipsSaved(order, 1, [{ paymentId: "gone", file: null }]), false);
+});
+
+test("the SDK running a slip save again after its commit is still one success", async () => {
+  newProduct("a");
+  await sell("a", [row()]);
+  db.hooks.rerunAfterCommit = true;
+  assert.equal((await saveSlips("a", 1, [{ paymentId: "p1", file: slip() }])).payments_rev, 2);
+  assert.deepEqual(stored(), slipPaths("a"));
+  // A removal deletes the file too, although the second run no longer sees its path.
+  db.hooks.rerunAfterCommit = true;
+  assert.equal((await saveSlips("a", 2, [{ paymentId: "p1", file: null }])).payments_rev, 3);
+  assert.deepEqual([slipPaths("a"), stored()], [[null], []]);
+});
+
+test("an old tab cannot undo a split made elsewhere while correcting the shared deposit", async () => {
+  for (const id of ["a", "b"]) { newProduct(id); await sell(id, [pending()]); }
+  await orders.confirmBankDeposit(deposit(["a", "b"]));
+  const oldTab = await orders.getOrder("o-a");
+  // Another device: 1,000 COD becomes 900 COD in the same credit and 100 cash.
+  await orders.saveOrderPayments({ orderId: "o-a", expectedRev: 2, payments: [{ ...oldTab.payments[0], amount: 900 }, cash({ id: "cash", amount: 100, received_date: "2026-12-10" })] });
+  const fresh = await orders.getOrder("o-a");
+  assert.equal(form.checkFreshOrder(oldTab, fresh, 0), "changed");
+  const { applied } = await orders.confirmBankDeposit(deposit([], { receivedDate: "2026-12-11", targets: [{ orderId: "o-a", expectedRev: 3, paymentIds: ["p1"] }, { orderId: "o-b", expectedRev: 2, paymentIds: ["p1"] }] }));
+  assert.equal(form.checkFreshOrder(oldTab, await orders.getOrder("o-a"), applied ? 1 : 0), "changed");
+  await assert.rejects(orders.saveOrderPayments({ orderId: "o-a", expectedRev: oldTab.payments_rev, payments: oldTab.payments }), /Payments have changed/);
+  assert.deepEqual((await orders.getOrder("o-a")).payments.map(({ method, amount }) => [method, amount]), [["COD", 900], ["CASH", 100]]);
+});
+
+test("cancelled sales with a slip are found, even when no money arrived", async () => {
+  for (const id of ["a", "b", "c", "d"]) { newProduct(id); await sell(id, id === "c" ? undefined : id === "b" ? [row()] : [pending()]); }
+  await saveSlips("a", 1, [{ paymentId: "p1", file: slip() }]);
+  for (const id of ["a", "b", "c"]) await orders.undoSale(`o-${id}`);
+  const { items, truncated } = await orders.getCancelledPaymentOrders();
+  assert.deepEqual([items.map(({ id }) => id), truncated], [["o-a", "o-b"], false]);
+  assert.deepEqual(db.queries.at(-1).constraints.map(({ kind, field }) => [kind, field].filter(Boolean).join(" ")), ["where status", "limit"]);
+  const cancelledOrder = items[0];
+  await orders.savePaymentSlips({ orderId: "o-a", expectedRev: cancelledOrder.payments_rev, slips: [{ paymentId: "p1", file: null }] });
+  assert.deepEqual(stored(), []);
+});
+
+test("money is read strictly, so a half-typed or odd number is never guessed", () => {
+  for (const [text, value] of [["5000", 5000], ["5,000", 5000], [" 1,234,567.50 ", 1234567.5], ["0.1", 0.1], ["12.", 12], ["๕,๐๐๐.๒๕", 5000.25]]) assert.equal(form.parseMoney(text), value, text);
+  for (const text of ["0x10", "1e3", "5,00", "5,0000", "50,00,000", ",500", "1.2.3", "1.234", "5 000", "-5", "+5", ".5", "abc", "Infinity"]) assert.ok(Number.isNaN(form.parseMoney(text)), text);
+  for (const text of ["", "  ", null, undefined]) assert.equal(form.parseMoney(text), undefined);
+});
+
+test("the total is not called complete while a part cannot be read", () => {
+  const total = (amounts, price = 1000) => form.calcPayments(amounts.map((amount) => form.newPaymentRow({ amount })), price).hasInvalid;
+  assert.deepEqual([total(["5,00", null]), total(["", null]), total(["1000", null]), total(["400", "600"]), total([null]), total(["400", null])], [true, true, true, false, false, false]);
+  const messages = (amount) => { const item = form.newPaymentRow({ amount }); return formErrors([item, form.newPaymentRow()], 1000).rows[item.id]?.amount; };
+  assert.match(messages("5,00"), /ใส่เป็นตัวเลข/);
+  assert.match(messages("99999999999999999"), /สูงเกิน/);
+  assert.match(messages(""), /ลบก้อนนี้ออก/);
+  assert.match(formErrors([form.newPaymentRow({ id: "x", amount: "1e3" })], 1000).rows.x.amount, /ใส่เป็นตัวเลข/);
 });

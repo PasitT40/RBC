@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import LoadError from "~/components/LoadError.vue";
 import DepositDialog from "~/components/payments/DepositDialog.vue";
+import CancelledSales from "./CancelledSales.vue";
 import PendingPaymentsCard from "./PendingPaymentsCard.vue";
 import ReportingCard from "./ReportingCard.vue";
 import type { OrderRecord, PaymentAccountSnapshot } from "~/composables/firestore/types";
@@ -226,9 +227,9 @@ const exportCsv = () => {
             <span v-if="isPendingKnown && row.pending" class="minor rbc-num right rbc-text-warn strong">รอเงินเข้า {{ formatMoney(row.pending) }}</span>
           </li>
         </ul>
-        <div v-if="cancelled.count" class="cancelled"><v-icon icon="mdi-information-outline" size="18" /><span>การขายที่ยกเลิกแล้วแต่เคยรับเงิน <b class="rbc-num">{{ cancelled.count }} รายการ {{ formatMoney(cancelled.amount) }} บาท</b> ไม่รวมในยอดข้างบน</span></div>
         <div class="foot">จำนวนครั้ง คือจำนวนครั้งที่เงินเข้าบัญชี ไม่ใช่จำนวนชิ้นที่ขาย หลายรายการที่เข้าเป็นเงินก้อนเดียวนับ 1 ครั้ง · การขายเก่าที่ยังไม่ได้ลงข้อมูลรับเงินไม่อยู่ในตารางนี้ เติมได้ที่แท็บยอดขาย</div>
       </template>
+      <CancelledSales :count="cancelled.count" :amount="cancelled.amount" :accounts="accounts" :version="reportingVersion" />
     </section>
 
     <PendingPaymentsCard id="pending" ref="pendingCard" class="pending" tabindex="-1" :pending="pending" :accounts="accounts" @confirm="(items) => depositDialog?.open(items)" />
@@ -260,7 +261,6 @@ const exportCsv = () => {
 .phone b { font-weight: 600; }
 .total td { border-top: 1px solid var(--rbc-line-strong); font-weight: 600; }
 .divider td { padding-top: 6px; padding-bottom: 6px; background: var(--rbc-surface-2); font-size: 12.5px; font-weight: 600; color: var(--rbc-ink-3); }
-.cancelled { display: flex; align-items: flex-start; gap: 8px; padding: 10px 20px; border-top: 1px solid var(--rbc-line); font-size: 13px; color: var(--rbc-ink-2); }
 .foot { padding: 12px 20px; border-top: 1px solid var(--rbc-line); font-size: 13px; line-height: 1.6; color: var(--rbc-ink-2); }
 .phone { display: none; margin: 0; padding: 0; list-style: none; }
 @media (max-width: 1100px) {
@@ -281,6 +281,6 @@ const exportCsv = () => {
   .phone li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 12px 14px; border-bottom: 1px solid var(--rbc-line); }
   .phone li:last-child { border-bottom: 0; }
   .phone .phone__total { background: var(--rbc-surface-2); }
-  .cancelled, .foot { padding-left: 14px; padding-right: 14px; }
+  .foot { padding-left: 14px; padding-right: 14px; }
 }
 </style>
