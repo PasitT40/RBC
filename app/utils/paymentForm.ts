@@ -1,7 +1,7 @@
 import type {
   BankAccountRecord, OrderPayment, OrderPaymentInput, OrderRecord, PaymentAccountSnapshot, PaymentMethod, SavePaymentSlipsInput,
 } from "../composables/firestore/types";
-import { BANK_LABELS, PAYMENT_METHOD_LABELS, isPaymentDate, toSatang } from "./payments";
+import { BANK_LABELS, PAYMENT_METHOD_LABELS, arePaymentsEqual, isPaymentDate, toSatang } from "./payments";
 import { formatMoney } from "./format";
 import { toDateKey, toLocalDate } from "./salesPeriod";
 
@@ -184,12 +184,22 @@ export const toPaymentInputs = (
 export type OrderConflict = "" | "changed" | "cancelled";
 
 /**
- * ฟอร์มที่เปิดอยู่ยังตรงกับรายการล่าสุดหรือไม่ ownEdits = จำนวนครั้งที่กล่องนี้เพิ่งบันทึกเอง
- * เลขรอบที่มากกว่านั้นแปลว่ามีคนอื่นแก้ด้วย ถ้ารับเลขใหม่มาเฉย ๆ การบันทึกครั้งถัดไปจะทับของเขา
+ * ฟอร์มที่เปิดอยู่ยังตรงกับรายการล่าสุดหรือไม่ ถ้ารับข้อมูลที่คนอื่นแก้มาเฉย ๆ การบันทึกครั้งถัดไปจะทับของเขา
+ * depositId = เงินก้อนที่กล่องนี้เพิ่งแก้ เลขรอบจึงเพิ่มได้หนึ่ง รวมถึงตอนที่คำตอบของการกดครั้งก่อนหาย
+ * แต่ข้อมูลอื่นทุกช่องนอกจากบัญชี วันที่ และค่าธรรมเนียมของก้อนนั้นต้องเหมือนเดิม
  */
-export const checkFreshOrder = (current: Pick<OrderRecord, "payments_rev">, latest: Pick<OrderRecord, "payments_rev" | "status"> | undefined, ownEdits: 0 | 1): OrderConflict => {
+export const checkFreshOrder = (
+  current: Pick<OrderRecord, "payments_rev" | "payments">, latest: Pick<OrderRecord, "payments_rev" | "payments" | "status"> | undefined, depositId = "",
+): OrderConflict => {
   if (latest && latest.status !== "CONFIRMED") return "cancelled";
-  return latest && (latest.payments_rev ?? 0) === (current.payments_rev ?? 0) + ownEdits ? "" : "changed";
+  const step = latest ? (latest.payments_rev ?? 0) - (current.payments_rev ?? 0) : -1;
+  if (step === 0) return "";
+  if (step !== 1 || !depositId) return "changed";
+  const expected = (current.payments ?? []).map((payment) => {
+    const saved = payment.bank_deposit_id === depositId ? latest?.payments?.find(({ id }) => id === payment.id) : undefined;
+    return saved ? { ...payment, account_id: saved.account_id, received_date: saved.received_date, fee: saved.fee } : payment;
+  });
+  return arePaymentsEqual(expected, latest?.payments) ? "" : "changed";
 };
 
 type Slips = SavePaymentSlipsInput["slips"];

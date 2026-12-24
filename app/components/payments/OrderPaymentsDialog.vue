@@ -57,7 +57,7 @@ const loadDeposit = async (depositId: string, month: string) => {
       .flatMap((item) => (item.payments ?? []).filter((payment) => payment.bank_deposit_id === depositId).map((payment) => ({ order: item, payment })));
     // รายการที่เปิดอยู่อาจเก่ากว่าที่บันทึกไว้จริง บอกก่อนเริ่มแก้ ถ้ากล่องนี้บันทึกไปแล้วระหว่างโหลด เลขรอบเปลี่ยนเพราะเราเอง
     if (id === openId && opened && opened === order.value && isOpen.value && !conflict.value && !isSaving.value) {
-      conflict.value = checkFreshOrder(opened, items.find((item) => item.id === opened.id), 0);
+      conflict.value = checkFreshOrder(opened, items.find((item) => item.id === opened.id));
       if (conflict.value) emit("reload");
     }
     next = { status: "ready", others: Math.max(0, members.length - 1), month, items: members };
@@ -210,7 +210,7 @@ const editDeposit = (depositId: string) => {
   if (deposit?.status === "ready") depositDialog.value?.open(deposit.items, depositId);
 };
 
-const onDepositSaved = async ({ orderIds, receivedDate, applied }: { orderIds: string[]; receivedDate: string; applied: boolean }) => {
+const onDepositSaved = async ({ orderIds, receivedDate, depositId }: { orderIds: string[]; receivedDate: string; depositId: string }) => {
   const current = order.value;
   if (!current) return;
   try {
@@ -220,7 +220,7 @@ const onDepositSaved = async ({ orderIds, receivedDate, applied }: { orderIds: s
     emit("changed", updated);
     const latest = updated.find((item) => item.id === current.id);
     if (order.value?.id !== current.id) return;
-    const found = checkFreshOrder(current, latest, applied ? 1 : 0);
+    const found = checkFreshOrder(current, latest, depositId);
     if (!latest || found) {
       conflict.value = found;
       emit("reload");
