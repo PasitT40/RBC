@@ -1,8 +1,18 @@
 import { Timestamp, collection, doc, getDocs, increment, limit, orderBy, query, runTransaction, serverTimestamp, startAfter, where, type QueryConstraint } from "firebase/firestore";
-import type { ConfirmSaleInput, OrderRecord, OrderStatus, PageCursor, PageResult, ProductRecord, ProductStatus, ReportPageInput } from "./firestore/types";
+import type {
+  ConfirmBankDepositInput, ConfirmSaleInput, OrderPayment, OrderRecord, OrderStatus, PageCursor, PageResult, PaymentOrdersResult,
+  ProductRecord, ProductStatus, ReportPageInput, SaveOrderPaymentsInput,
+} from "./firestore/types";
 import { assertSellableProduct, getProductStatus } from "./firestore/products";
 import { cleanupReservation } from "./firestore/reservations";
 import { globalRef, monthKey, normalizeDashboardPeriod } from "./firestore/utils";
+import { MAX_DEPOSIT_ORDERS, buildPaymentFields, derivePaymentFields, isPaymentDate, listMonths, splitFee, toAccountSnapshot } from "../utils/payments";
+
+const MAX_RECEIVED_ORDERS = 5000;
+const MAX_PENDING_ORDERS = 1000;
+
+/** The message is shown to the owner; orderIds lets the page mark the rows that failed. */
+const paymentError = (message: string, orderIds: string[]) => Object.assign(new Error(message), { orderIds });
 
 export function useOrdersFirestore() {
   const { $db } = useNuxtApp() as { $db: any };
@@ -80,6 +90,10 @@ export function useOrdersFirestore() {
     const soldAt = normalizeSoldAt(payload.sold_at);
     const soldAtTimestamp = Timestamp.fromDate(soldAt);
     const soldMonthKey = monthKey(soldAt);
+    // Checked before the transaction. Without payments no new key may reach the order.
+    const paymentFields = payload.payments
+      ? buildPaymentFields({ payments: payload.payments, soldPrice: Number(payload.sold_price), rev: 1 })
+      : {};
 
     const { reservationId, ...result } = await runTransaction($db, async (tx) => {
       const ledgerRef = doc($db, "stats_ledger", `SALE_APPLIED_${orderRef.id}`);
@@ -130,6 +144,7 @@ export function useOrdersFirestore() {
           category_name: product.category_name ?? "",
           brand_name: product.brand_name ?? "",
         },
+        ...paymentFields,
       });
 
       tx.update(pRef, {
@@ -256,7 +271,109 @@ export function useOrdersFirestore() {
     });
   };
 
+  /**
+   * Orders with money received in these months, cancelled sales included. An order can also hold
+   * payments from other months, so add up with the helpers in utils/payments. No status filter,
+   * orderBy or range here: each would need a composite index.
+   */
+  const getReceivedPaymentOrders = async (fromMonth: string, toMonth: string): Promise<PaymentOrdersResult> => {
+    normalizeDashboardPeriod({ fromMonth, toMonth });
+    const snap = await getDocs(query(
+      collection($db, "orders"),
+      where("payment_months", "array-contains-any", listMonths(fromMonth, toMonth)),
+      limit(MAX_RECEIVED_ORDERS),
+    ));
+    return { items: snap.docs.map((d) => ({ id: d.id, ...d.data() } as OrderRecord)), truncated: snap.size >= MAX_RECEIVED_ORDERS };
+  };
+
+  const getPendingPaymentOrders = async (): Promise<PaymentOrdersResult> => {
+    const snap = await getDocs(query(
+      collection($db, "orders"),
+      where("status", "==", "CONFIRMED"),
+      where("has_pending_payment", "==", true),
+      limit(MAX_PENDING_ORDERS),
+    ));
+    return { items: snap.docs.map((d) => ({ id: d.id, ...d.data() } as OrderRecord)), truncated: snap.size >= MAX_PENDING_ORDERS };
+  };
+
+  // Payment edits compare payments_rev, not updated_at: a cost edit also changes updated_at.
+  const saveOrderPayments = (input: SaveOrderPaymentsInput) => runTransaction($db, async (tx) => {
+    const oRef = doc($db, "orders", input.orderId);
+    const oSnap = await tx.get(oRef);
+    if (!oSnap.exists()) throw new Error("Order not found");
+    const order = oSnap.data() as OrderRecord;
+    if (order.status !== "CONFIRMED") throw new Error("Order is not confirmed");
+    const rev = order.payments_rev ?? 0;
+    if (rev !== input.expectedRev) throw new Error("Payments have changed");
+
+    const fields = buildPaymentFields({
+      payments: input.payments, soldPrice: Number(order.sold_price ?? 0), rev: rev + 1, previous: order.payments,
+    });
+    tx.update(oRef, { ...fields, updated_at: serverTimestamp() });
+    return fields;
+  });
+
+  /** Marks payments of many sales as one bank credit, or corrects a saved one. All orders change, or none. */
+  const confirmBankDeposit = async (input: ConfirmBankDepositInput) => {
+    const { bankDepositId, accountId, receivedDate, totalFee } = input;
+    const targets = [...input.targets].sort((a, b) => (a.orderId < b.orderId ? -1 : 1));
+    if (!bankDepositId || !targets.length || new Set(targets.map((target) => target.orderId)).size !== targets.length
+      || targets.some(({ paymentIds }) => !paymentIds.length || new Set(paymentIds).size !== paymentIds.length)) {
+      throw new Error("Invalid deposit selection");
+    }
+    if (targets.length > MAX_DEPOSIT_ORDERS) throw new Error("Too many orders in one deposit");
+    if (!accountId) throw new Error("Invalid bank account");
+    if (!isPaymentDate(receivedDate)) throw new Error("Invalid payment date");
+    const account = toAccountSnapshot(input.account);
+
+    return runTransaction($db, async (tx) => {
+      const snaps = await Promise.all(targets.map((target) => tx.get(doc($db, "orders", target.orderId))));
+      const rows = targets.map((target, index) => {
+        const snap = snaps[index]!;
+        if (!snap.exists()) throw paymentError("Order not found", [target.orderId]);
+        const order = snap.data() as OrderRecord;
+        const all = order.payments ?? [];
+        return { ...target, order, all, ref: snap.ref, selected: all.filter((payment) => target.paymentIds.includes(payment.id)) };
+      });
+      const failed = (test: (row: (typeof rows)[number]) => boolean) => rows.filter(test).map((row) => row.orderId);
+
+      const missing = failed((row) => row.selected.length !== row.paymentIds.length);
+      if (missing.length) throw paymentError("Payments have changed", missing);
+
+      const selected = rows.flatMap((row) => row.selected.map((payment) => ({ orderId: row.orderId, payment })));
+      const fees = splitFee(totalFee, selected.map(({ payment }) => payment.amount));
+      const feeByPayment = new Map(selected.map(({ orderId, payment }, index) => [`${orderId}:${payment.id}`, fees[index]!]));
+      const feeOf = (orderId: string, payment: OrderPayment) => feeByPayment.get(`${orderId}:${payment.id}`)!;
+
+      // The answer to an earlier attempt may have been lost: the same deposit is not saved twice.
+      const isSaved = selected.every(({ orderId, payment }) => payment.bank_deposit_id === bankDepositId
+        && payment.account_id === accountId && payment.received_date === receivedDate && payment.fee === feeOf(orderId, payment));
+      if (isSaved) return { bankDepositId, applied: false };
+
+      const cancelled = failed((row) => row.order.status !== "CONFIRMED");
+      if (cancelled.length) throw paymentError("Order is not confirmed", cancelled);
+      const changed = failed((row) => (row.order.payments_rev ?? 0) !== row.expectedRev);
+      if (changed.length) throw paymentError("Payments have changed", changed);
+      const received = failed((row) => row.selected.some((payment) =>
+        payment.method === "CASH" || (payment.received_date !== null && payment.bank_deposit_id !== bankDepositId)));
+      if (received.length) throw paymentError("Payment is already received", received);
+
+      for (const row of rows) {
+        const payments = row.all.map((payment) => (row.paymentIds.includes(payment.id)
+          ? { ...payment, fee: feeOf(row.orderId, payment), account_id: accountId, account, received_date: receivedDate, bank_deposit_id: bankDepositId }
+          : payment));
+        tx.update(row.ref, { ...derivePaymentFields(payments, row.expectedRev + 1), updated_at: serverTimestamp() });
+      }
+      return { bankDepositId, applied: true };
+    });
+  };
+
   return {
+    getReceivedPaymentOrders: (fromMonth: string, toMonth: string) =>
+      track(() => getReceivedPaymentOrders(fromMonth, toMonth), "กำลังโหลดเงินเข้าบัญชี...", { blocking: false }),
+    getPendingPaymentOrders: () => track(getPendingPaymentOrders, "กำลังโหลดรายการรอเงินเข้า...", { blocking: false }),
+    saveOrderPayments: (input: SaveOrderPaymentsInput) => track(() => saveOrderPayments(input), "กำลังบันทึกการรับเงิน..."),
+    confirmBankDeposit: (input: ConfirmBankDepositInput) => track(() => confirmBankDeposit(input), "กำลังยืนยันเงินเข้า..."),
     getReportPage: (input?: ReportPageInput) => track(() => getReportPage(input), "กำลังโหลดรายงาน...", { blocking: false }),
     confirmSale: (payload: ConfirmSaleInput) => track(() => confirmSale(payload), "กำลังบันทึกการขาย..."),
     undoSale: (orderId: string) => track(() => undoSale(orderId), "กำลังยกเลิกการขาย..."),

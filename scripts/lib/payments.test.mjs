@@ -1,0 +1,392 @@
+// Money received per bank account: the rules in app/utils/payments.ts, then the real composables
+// against an in-memory Firestore. Security rules and indexes are not covered here.
+import assert from "node:assert/strict";
+import { beforeEach, test } from "node:test";
+import { registerHooks } from "node:module";
+
+const fakeUrl = new URL("./fake-firestore.mjs", import.meta.url).href;
+registerHooks({
+  resolve: (specifier, context, next) => {
+    if (specifier === "firebase/firestore") return { url: fakeUrl, shortCircuit: true };
+    return next(/^\.\.?\//.test(specifier) && !/\.\w+$/.test(specifier) ? `${specifier}.ts` : specifier, context);
+  },
+});
+globalThis.useNuxtApp = () => ({ $db: {} });
+globalThis.useGlobalLoading = () => ({ track: (task) => task() });
+
+const db = await import("./fake-firestore.mjs");
+const pay = await import("../../app/utils/payments.ts");
+const { useOrdersFirestore } = await import("../../app/composables/useOrdersFirestore.ts");
+const { useBankAccountsFirestore } = await import("../../app/composables/useBankAccountsFirestore.ts");
+const orders = useOrdersFirestore();
+const bankAccounts = useBankAccountsFirestore();
+
+const account = (over = {}) => ({ bank: "KBANK", name: "กสิกร ร้าน", last4: "1234", holder_name: "สมชาย ใจดี", holder_type: "PERSONAL", ...over });
+const row = (over = {}) => ({ id: "p1", method: "TRANSFER", amount: 1000, fee: 0, account_id: "A", account: account(), received_date: "2026-12-01", ...over });
+const cash = (over = {}) => row({ method: "CASH", account_id: null, account: null, ...over });
+const pending = (over = {}) => row({ method: "COD", received_date: null, ...over });
+const TODAY = "2026-12-24";
+const build = (payments, soldPrice, extra = {}) => pay.buildPaymentFields({ payments, soldPrice, rev: 1, today: TODAY, ...extra });
+const saved = (id, payments, status = "CONFIRMED") => ({ id, status, payments: payments.map((payment) => ({ bank_deposit_id: null, ...payment })) });
+const DEC = { fromMonth: "2026-12", toMonth: "2026-12" };
+
+/* ---------- pure rules ---------- */
+
+test("payments must add up to the sold price to the satang", () => {
+  assert.equal(build([row({ amount: 0.1 }), row({ id: "p2", amount: 0.2 })], 0.3).payments.length, 2);
+  assert.throws(() => build([row({ amount: 999.99 })], 1000), /do not match sold price/);
+  assert.throws(() => build([], 1000), /do not match sold price/);
+  assert.deepEqual(build([], 0), { payments: [], payment_months: [], has_pending_payment: false, payments_rev: 1 });
+});
+
+test("only the four payment methods are accepted", () => {
+  assert.deepEqual(pay.PAYMENT_METHODS, ["TRANSFER", "CREDIT_CARD", "COD", "CASH"]);
+  for (const method of ["TRANSFER", "CREDIT_CARD", "COD"]) assert.equal(build([row({ method })], 1000).payments[0].method, method);
+  assert.equal(build([cash()], 1000).payments[0].account, null);
+  for (const method of ["MARKETPLACE", "", "cod", undefined]) assert.throws(() => build([row({ method })], 1000), /Invalid payment method/);
+});
+
+test("rejects bad rows", () => {
+  const eleven = Array.from({ length: 11 }, (_, index) => row({ id: `p${index}`, amount: 1 }));
+  assert.throws(() => build(eleven, 11), /Too many payments/);
+  assert.equal(build(eleven.slice(1), 10).payments.length, 10);
+  assert.throws(() => build([row(), row()], 2000), /Invalid payment id/);
+  for (const amount of [0, -1, NaN, 0.001]) assert.throws(() => build([row({ amount })], amount), /Invalid payment amount/);
+  assert.equal(build([row({ fee: 1000 })], 1000).payments[0].fee, 1000);
+  for (const fee of [1000.01, -1, NaN]) assert.throws(() => build([row({ fee })], 1000), /Invalid payment fee/);
+  assert.throws(() => build([row({ account: null })], 1000), /Invalid bank account/);
+  for (const over of [{ account_id: "A", account: account() }, { fee: 1 }, { received_date: null }]) {
+    assert.throws(() => build([cash(over)], 1000), /Invalid cash payment/);
+  }
+});
+
+test("received dates are real days up to today, and may be before the sale", () => {
+  for (const received_date of ["2026-02-30", "2026-12-25", "2026-13-01", "1999-12-31", "0002-10-01", "", "24/12/2026"]) {
+    assert.throws(() => build([row({ received_date })], 1000), /Invalid payment date/, received_date);
+  }
+  for (const received_date of [TODAY, "2024-02-29", "2025-11-30"]) assert.equal(build([row({ received_date })], 1000).payments[0].received_date, received_date);
+});
+
+test("query fields come from the payments", () => {
+  const fields = build([row({ amount: 300, received_date: "2026-12-05" }), row({ id: "p2", amount: 300, received_date: "2026-11-30" }),
+    row({ id: "p3", amount: 200, received_date: "2026-12-06" }), pending({ id: "p4", amount: 200 })], 1000);
+  assert.deepEqual(fields.payment_months, ["2026-11", "2026-12"]);
+  assert.equal(fields.has_pending_payment, true);
+});
+
+test("an account snapshot keeps only account fields", () => {
+  const { account: stored } = build([row({ account: { ...account(), id: "A", is_active: true, created_at: undefined, note: "x" } })], 1000).payments[0];
+  assert.deepEqual(stored, account());
+});
+
+test("moving the date or account takes a payment out of its deposit", () => {
+  const previous = [{ ...row(), bank_deposit_id: "D" }];
+  const edit = (over) => build([row(over)], 1000, { previous }).payments[0].bank_deposit_id;
+  assert.equal(edit({ fee: 10 }), "D");
+  assert.equal(edit({ received_date: "2026-12-02" }), null);
+  assert.equal(edit({ account_id: "B" }), null);
+  assert.equal(edit({ received_date: null }), null);
+  assert.equal(build([row({ id: "new", bank_deposit_id: "FORGED" })], 1000, { previous }).payments[0].bank_deposit_id, null);
+});
+
+test("a deposit fee is split without losing a satang", () => {
+  assert.deepEqual(pay.splitFee(100, [1000, 1000, 1000]), [33.34, 33.33, 33.33]);
+  assert.deepEqual(pay.splitFee(30, [1000, 2000]), [10, 20]);
+  assert.deepEqual(pay.splitFee(3000, [1000, 2000]), [1000, 2000]);
+  assert.deepEqual(pay.splitFee(0, [1000]), [0]);
+  assert.throws(() => pay.splitFee(3000.01, [1000, 2000]), /Invalid payment fee/);
+  const amounts = [15990.5, 7, 0.01, 23450.75, 999.99];
+  const parts = pay.splitFee(123.45, amounts);
+  assert.equal(parts.reduce((sum, part) => sum + pay.toSatang(part), 0), 12345);
+  assert.ok(parts.every((part, index) => part >= 0 && part <= amounts[index]));
+});
+
+test("month lists cross the year and stop at 12", () => {
+  assert.deepEqual(pay.listMonths("2026-11", "2027-02"), ["2026-11", "2026-12", "2027-01", "2027-02"]);
+  assert.equal(pay.listMonths("2026-01", "2026-12").length, 12);
+  assert.throws(() => pay.listMonths("2025-12", "2026-12"), /too long/);
+});
+
+test("money counts in the month it arrived, payment by payment", () => {
+  const items = [saved("o1", [row({ amount: 400, received_date: "2026-12-31" }), row({ id: "p2", amount: 600, received_date: "2027-01-02" })])];
+  assert.equal(pay.summarizeAccounts(items, DEC).accounts[0].net, 400);
+  assert.equal(pay.summarizeAccounts(items, { fromMonth: "2027-01", toMonth: "2027-01" }).accounts[0].net, 600);
+  assert.equal(pay.summarizeReporting(items, 2027).groups[0].amount, 600);
+});
+
+test("one deposit for several sales is one credit, net of fees", () => {
+  const cod = (id, over) => saved(id, [row({ method: "COD", fee: 10, bank_deposit_id: "D", ...over })]);
+  const [summary] = pay.summarizeAccounts([cod("o1"), cod("o2"), cod("o3")], DEC).accounts;
+  assert.deepEqual([summary.credits, summary.payments, summary.gross, summary.fee, summary.net], [1, 3, 3000, 30, 2970]);
+  const same = saved("o1", [row({ bank_deposit_id: "D" }), row({ id: "p2", bank_deposit_id: "D" })]);
+  assert.equal(pay.summarizeAccounts([same], DEC).accounts[0].credits, 1);
+  // Members that disagree on the date are not hidden inside one credit.
+  assert.equal(pay.summarizeAccounts([cod("o1"), cod("o2", { received_date: "2026-12-02" })], DEC).accounts[0].credits, 2);
+  assert.equal(pay.summarizeAccounts([saved("o1", [row({ fee: 1000 })])], DEC).accounts[0].credits, 0);
+});
+
+test("reporting counts every card payment at its full amount", () => {
+  const card = (id) => saved(id, [row({ method: "CREDIT_CARD", fee: 30, bank_deposit_id: "D" })]);
+  const items = [card("o1"), card("o2"), card("o3")];
+  const [summary] = pay.summarizeAccounts(items, DEC).accounts;
+  assert.deepEqual([summary.credits, summary.net], [1, 2910]);
+  const [group] = pay.summarizeReporting(items, 2026).groups;
+  assert.deepEqual([group.count, group.amount], [3, 3000]);
+  const [mixed] = pay.summarizeReporting([...items, saved("o4", [row({ method: "COD", fee: 100, bank_deposit_id: "D" })])], 2026).groups;
+  assert.deepEqual([mixed.count, mixed.amount], [4, 3900]);
+});
+
+test("reporting groups by bank and holder, not by account", () => {
+  const groups = (...accounts) => pay.summarizeReporting(
+    accounts.map((over, index) => saved(`o${index}`, [row({ account_id: `A${index}`, account: account(over) })])), 2026).groups;
+  assert.equal(groups({}, { name: "กสิกร 2", holder_name: " สมชาย   ใจดี " }).length, 1);
+  assert.equal(groups({}, { holder_type: "COMPANY" }).length, 2);
+  assert.equal(groups({}, { bank: "SCB" }).length, 2);
+  assert.equal(groups({ bank: "OTHER" }, { bank: "OTHER" }).length, 2);
+});
+
+test("a corrected account name applies to old payments, and the snapshot is the fallback", () => {
+  const items = [saved("o1", [row({ account: account({ holder_name: "พิมพ์ผิด" }) })]), saved("o2", [row()])];
+  const current = [{ id: "A", is_active: false, order: 0, ...account({ name: "ชื่อใหม่" }) }];
+  assert.equal(pay.summarizeReporting(items, 2026, current).groups.length, 1);
+  assert.equal(pay.summarizeReporting(items, 2026, []).groups.length, 2);
+  assert.equal(pay.summarizeAccounts(items, DEC, current).accounts[0].account.name, "ชื่อใหม่");
+  assert.equal(pay.summarizeAccounts(items, DEC).accounts[0].account.holder_name, "พิมพ์ผิด");
+});
+
+test("cancelled sales, cash and unassigned money stay out of the totals", () => {
+  const items = [
+    saved("o1", [row({ method: "COD", fee: 10, bank_deposit_id: "D" })]),
+    saved("o2", [row({ method: "COD", fee: 20, bank_deposit_id: "D" })], "CANCELLED"),
+    saved("o3", [cash({ amount: 50 })]), saved("o4", [cash({ amount: 70 })], "CANCELLED"),
+    saved("o5", [row({ amount: 80, account_id: null, account: null })]),
+    saved("o6", [pending()]), { id: "old", status: "CONFIRMED" },
+  ];
+  const summary = pay.summarizeAccounts(items, DEC);
+  assert.equal(summary.accounts.length, 1);
+  assert.deepEqual([summary.accounts[0].credits, summary.accounts[0].net], [1, 990]);
+  assert.deepEqual([summary.cash.gross, summary.unassigned.net], [50, 80]);
+  assert.deepEqual(summary.cancelled, { bank: { payments: 1, gross: 1000, fee: 20, net: 980 }, cash: { payments: 1, gross: 70, fee: 0, net: 70 } });
+  const deposit = pay.listBankCredits(items, DEC).find((credit) => credit.bank_deposit_id === "D");
+  assert.deepEqual([deposit.members.length, deposit.cancelledMembers.length], [1, 1]);
+  const report = pay.summarizeReporting(items, 2026);
+  assert.deepEqual([report.groups[0].count, report.groups[0].amount, report.cancelled.net, report.unassigned.net], [1, 990, 980, 80]);
+});
+
+test("pending money ignores cancelled and old sales", () => {
+  const summary = pay.summarizePending([saved("o1", [pending({ amount: 700 }), row({ id: "p2" })]), saved("o2", [pending()], "CANCELLED"), { id: "old", status: "CONFIRMED" }]);
+  assert.deepEqual([summary.payments, summary.gross, summary.items[0].orderId], [1, 700, "o1"]);
+});
+
+test("reporting limits are inclusive", () => {
+  const reached = (count, amount) => pay.checkReportingLimits(count, amount).isReached;
+  assert.deepEqual([reached(399, 9e6), reached(400, 1_999_999.99), reached(400, 2_000_000)], [false, false, true]);
+  assert.deepEqual([reached(2999, 1), reached(3000, 1)], [false, true]);
+});
+
+/* ---------- writes ---------- */
+
+const SOLD_AT = new Date(2026, 10, 20, 12);
+const PRODUCT = {
+  name: "Canon AE-1", slug: "canon-ae-1", sku: "RBC-1", status: "ACTIVE", is_sellable: true, show: true, category_id: "c", category_name: "กล้อง",
+  brand_id: "b", brand_name: "Canon", cover_image: "x.jpg", cost_price: 600, sell_price: 1000, condition: 4, images: ["x.jpg"], updated_at: "BEFORE",
+};
+const sell = (id, payments, over = {}) => orders.confirmSale({
+  productId: id, sold_price: 1000, sold_channel: "LINE", sold_at: SOLD_AT, idempotencyKey: `o-${id}`, ...(payments ? { payments } : {}), ...over,
+});
+const newProduct = (id) => db.seed(`products/${id}`, PRODUCT);
+const dump = (skip = () => false) => Object.fromEntries(db.paths().filter((path) => !skip(path)).map((path) => [path, db.read(path)]));
+const PAYMENT_KEYS = ["payments", "payment_months", "has_pending_payment", "payments_rev"];
+const deposit = (ids, over = {}) => ({
+  bankDepositId: "D", accountId: "A", account: account(), receivedDate: "2026-12-10", totalFee: 0,
+  targets: ids.map((id) => ({ orderId: `o-${id}`, expectedRev: 1, paymentIds: ["p1"] })), ...over,
+});
+
+beforeEach(() => db.reset());
+
+test("a sale without payments writes exactly the document it always did", async () => {
+  newProduct("a");
+  await sell("a");
+  assert.deepEqual(db.read("orders/o-a"), {
+    status: "CONFIRMED", product_id: "a", previous_product_status: "ACTIVE", category_id: "c", brand_id: "b", brand_name: "Canon",
+    sold_channel: "LINE", sold_price: 1000, sold_yyyymm: "2026-11", cost_price_at_sale: 600, profit: 400,
+    sold_at: { __timestamp: SOLD_AT.toISOString() }, created_at: "SERVER_TIME", updated_at: "SERVER_TIME",
+    product_snapshot: { sku: "RBC-1", name: "Canon AE-1", slug: "canon-ae-1", cover_image: "x.jpg", category_name: "กล้อง", brand_name: "Canon" },
+  });
+});
+
+test("payments only add their own fields to the order", async () => {
+  newProduct("a");
+  await sell("a");
+  const before = dump();
+  db.reset();
+  newProduct("a");
+  await sell("a", [row({ amount: 400, fee: 5 }), pending({ id: "p2", amount: 600 })]);
+  const after = dump();
+  const added = after["orders/o-a"];
+  assert.deepEqual(PAYMENT_KEYS.map((key) => key in added), [true, true, true, true]);
+  for (const key of PAYMENT_KEYS) delete added[key];
+  assert.deepEqual(after, before);
+});
+
+test("bad payments stop the sale before anything is written", async () => {
+  newProduct("a");
+  const before = dump();
+  await assert.rejects(sell("a", [row({ amount: 1 })]), /do not match sold price/);
+  assert.deepEqual(dump(), before);
+});
+
+test("replaying a sale keeps the first payments", async () => {
+  newProduct("a");
+  await sell("a", [row()]);
+  const before = dump();
+  assert.equal((await sell("a", [pending()])).applied, false);
+  assert.deepEqual(dump(), before);
+});
+
+test("undo keeps the payments on the cancelled order and leaves the totals", async () => {
+  newProduct("a");
+  await sell("a", [row()]);
+  const { payments } = db.read("orders/o-a");
+  await orders.undoSale("o-a");
+  assert.equal(db.read("orders/o-a").status, "CANCELLED");
+  assert.deepEqual(db.read("orders/o-a").payments, payments);
+  assert.equal(db.read("dashboard_stats/global").total_sales_amount, 0);
+  const { items } = await orders.getReceivedPaymentOrders("2026-12", "2026-12");
+  const summary = pay.summarizeAccounts(items, DEC);
+  assert.deepEqual([summary.accounts.length, summary.cancelled.bank.net], [0, 1000]);
+});
+
+test("payments can be added to an old sale and touch nothing else", async () => {
+  newProduct("a");
+  await sell("a");
+  const before = dump();
+  await orders.saveOrderPayments({ orderId: "o-a", expectedRev: 0, payments: [cash()] });
+  const after = dump();
+  assert.equal(after["orders/o-a"].payments_rev, 1);
+  for (const key of PAYMENT_KEYS) delete after["orders/o-a"][key];
+  assert.deepEqual(after, before);
+});
+
+test("a second tab cannot overwrite payments, but a cost edit does not block them", async () => {
+  newProduct("a");
+  await sell("a", [pending()]);
+  db.seed("orders/o-a", { ...db.read("orders/o-a"), cost_price_at_sale: 700, profit: 300, updated_at: "COST EDIT" });
+  await orders.saveOrderPayments({ orderId: "o-a", expectedRev: 1, payments: [row()] });
+  assert.equal(db.read("orders/o-a").profit, 300);
+  await assert.rejects(orders.saveOrderPayments({ orderId: "o-a", expectedRev: 1, payments: [cash()] }), /Payments have changed/);
+  assert.equal(db.read("orders/o-a").payments[0].method, "TRANSFER");
+});
+
+test("an edit that lands during the transaction is noticed", async () => {
+  newProduct("a");
+  await sell("a", [pending()]);
+  db.hooks.beforeCommit = () => orders.saveOrderPayments({ orderId: "o-a", expectedRev: 1, payments: [cash()] });
+  await assert.rejects(orders.saveOrderPayments({ orderId: "o-a", expectedRev: 1, payments: [row()] }), /Payments have changed/);
+  assert.equal(db.read("orders/o-a").payments[0].method, "CASH");
+});
+
+test("a sale cancelled during an edit refuses the edit", async () => {
+  newProduct("a");
+  await sell("a", [pending()]);
+  db.hooks.beforeCommit = () => orders.undoSale("o-a");
+  await assert.rejects(orders.saveOrderPayments({ orderId: "o-a", expectedRev: 1, payments: [row()] }), /Order is not confirmed/);
+});
+
+test("one deposit confirms many sales, and a retry changes nothing", async () => {
+  for (const id of ["a", "b", "c"]) { newProduct(id); await sell(id, [pending()]); }
+  const others = (path) => path.startsWith("orders/");
+  const before = dump(others);
+  assert.deepEqual(await orders.confirmBankDeposit(deposit(["c", "a", "b"], { totalFee: 100 })), { bankDepositId: "D", applied: true });
+  assert.deepEqual(dump(others), before);
+  const fees = ["a", "b", "c"].map((id) => db.read(`orders/o-${id}`).payments[0].fee);
+  assert.deepEqual(fees, [33.34, 33.33, 33.33]);
+  const { payment_months: months, has_pending_payment: isPending, payments_rev: rev } = db.read("orders/o-a");
+  assert.deepEqual([months, isPending, rev], [["2026-12"], false, 2]);
+  assert.equal((await orders.getPendingPaymentOrders()).items.length, 0);
+
+  const saved = dump();
+  assert.equal((await orders.confirmBankDeposit(deposit(["a", "b", "c"], { totalFee: 100 }))).applied, false);
+  assert.deepEqual(dump(), saved);
+});
+
+test("one bad sale stops the whole deposit and is named", async () => {
+  for (const id of ["a", "b", "c", "d"]) { newProduct(id); await sell(id, [id === "d" ? row() : pending()]); }
+  await orders.saveOrderPayments({ orderId: "o-b", expectedRev: 1, payments: [pending({ fee: 5 })] });
+  await orders.undoSale("o-c");
+  const before = dump();
+  const fails = (ids, message, orderIds) => assert.rejects(orders.confirmBankDeposit(deposit(ids)), (error) => {
+    assert.match(error.message, message);
+    assert.deepEqual(error.orderIds, orderIds);
+    return true;
+  });
+  await fails(["a", "b"], /Payments have changed/, ["o-b"]);
+  await fails(["a", "c"], /Order is not confirmed/, ["o-c"]);
+  await fails(["a", "d"], /already received/, ["o-d"]);
+  await fails(["a", "gone"], /Order not found/, ["o-gone"]);
+  assert.deepEqual(dump(), before);
+});
+
+test("a saved deposit can be corrected as a whole, without its cancelled member", async () => {
+  for (const id of ["a", "b", "c"]) { newProduct(id); await sell(id, [pending()]); }
+  await orders.confirmBankDeposit(deposit(["a", "b", "c"]));
+  await orders.undoSale("o-c");
+  const again = deposit(["a", "b"], { receivedDate: "2026-12-11", totalFee: 20 });
+  again.targets.forEach((target) => { target.expectedRev = 2; });
+  assert.equal((await orders.confirmBankDeposit(again)).applied, true);
+  const { items } = await orders.getReceivedPaymentOrders("2026-12", "2026-12");
+  const summary = pay.summarizeAccounts(items, DEC);
+  assert.deepEqual([summary.accounts[0].credits, summary.accounts[0].net, summary.cancelled.bank.net], [1, 1980, 1000]);
+});
+
+test("only the chosen payment of a split sale joins the deposit", async () => {
+  newProduct("a");
+  await sell("a", [cash({ amount: 300 }), pending({ id: "p2", amount: 700 })]);
+  const target = (paymentIds) => deposit(["a"], { targets: [{ orderId: "o-a", expectedRev: 1, paymentIds }] });
+  await assert.rejects(orders.confirmBankDeposit(target(["p1"])), /already received/);
+  await assert.rejects(orders.confirmBankDeposit(target(["nope"])), /Payments have changed/);
+  await orders.confirmBankDeposit(target(["p2"]));
+  assert.deepEqual(db.read("orders/o-a").payments.map((payment) => payment.bank_deposit_id), [null, "D"]);
+});
+
+test("deposit input is checked before any read", async () => {
+  const many = Array.from({ length: 51 }, (_, index) => String(index));
+  await assert.rejects(orders.confirmBankDeposit(deposit(many)), /Too many orders/);
+  await assert.rejects(orders.confirmBankDeposit(deposit([])), /Invalid deposit selection/);
+  await assert.rejects(orders.confirmBankDeposit(deposit(["a", "a"])), /Invalid deposit selection/);
+  await assert.rejects(orders.confirmBankDeposit(deposit(["a"], { receivedDate: "2026-02-30" })), /Invalid payment date/);
+  await assert.rejects(orders.confirmBankDeposit(deposit(["a"], { accountId: "" })), /Invalid bank account/);
+});
+
+test("payment data never reaches products", async () => {
+  newProduct("a");
+  await sell("a", [pending()]);
+  await orders.confirmBankDeposit(deposit(["a"]));
+  assert.doesNotMatch(JSON.stringify(db.read("products/a")), /payment|account|deposit|กสิกร|1234/);
+});
+
+test("payment queries keep to shapes that need no composite index", async () => {
+  await orders.getReceivedPaymentOrders("2026-01", "2026-12");
+  await orders.getPendingPaymentOrders();
+  const shapes = db.queries.map(({ constraints }) => constraints.map(({ kind, field, op }) => [kind, field, op].filter(Boolean).join(" ")));
+  assert.deepEqual(shapes, [["where payment_months array-contains-any", "limit"], ["where status ==", "where has_pending_payment ==", "limit"]]);
+  await assert.rejects(orders.getReceivedPaymentOrders("2026-02", "2026-01"), /fromMonth must be <= toMonth/);
+  await assert.rejects(orders.getReceivedPaymentOrders("2025-01", "2026-01"), /too long/);
+});
+
+test("reaching the read limit is reported", async () => {
+  for (let index = 0; index < 1000; index += 1) db.seed(`orders/${index}`, { status: "CONFIRMED", has_pending_payment: true });
+  assert.equal((await orders.getPendingPaymentOrders()).truncated, true);
+  assert.equal((await orders.getReceivedPaymentOrders("2026-12", "2026-12")).truncated, false);
+});
+
+test("bank accounts are checked, and bank and holder type cannot change", async () => {
+  const id = await bankAccounts.createBankAccount({ ...account({ name: " กสิกร " }), is_active: true, order: 1 });
+  await bankAccounts.updateBankAccount(id, { is_active: false, bank: "SCB", holder_type: "COMPANY" });
+  const [stored] = await bankAccounts.getBankAccounts();
+  assert.deepEqual([stored.name, stored.bank, stored.holder_type, stored.is_active], ["กสิกร", "KBANK", "PERSONAL", false]);
+  for (const over of [{ last4: "12345" }, { last4: "12a4" }, { bank: "toString" }, { name: " " }, { holder_name: "x".repeat(121) }, { holder_type: "X" }]) {
+    await assert.rejects(bankAccounts.createBankAccount({ ...account(over), is_active: true, order: 0 }), /Invalid bank account/);
+  }
+  await assert.rejects(bankAccounts.updateBankAccount("gone", { is_active: true }), /Bank account not found/);
+});
