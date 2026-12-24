@@ -119,7 +119,7 @@ const totalTone = computed(() => (price.value !== undefined && !amounts.value.di
 
       <template v-if="single">
         <div class="pay__line">
-          <template v-if="single.isReceived"><span>เงินเข้าแล้ว <b class="rbc-num">{{ formatDateShort(dateOf(single), "ยังไม่มีวันที่") }}</b></span><button type="button" class="rbc-link" @click="showDetail">แก้วันที่</button></template>
+          <template v-if="single.isReceived"><span>เงินเข้าแล้ว <b class="rbc-num">{{ formatDateShort(dateOf(single), "ยังไม่มีวันที่") }}</b></span><button type="button" class="rbc-link" aria-label="แก้วันที่เงินเข้า" @click="showDetail">แก้วันที่</button></template>
           <template v-else><span>ยืนยันเมื่อเงินเข้าได้ที่หน้ารายงาน</span><button type="button" class="rbc-link" @click="showDetail">แก้ไข</button></template>
         </div>
         <div class="pay__line">
@@ -127,7 +127,7 @@ const totalTone = computed(() => (price.value !== undefined && !amounts.value.di
             <button v-if="single.slipFile" type="button" class="rbc-btn slip-on" aria-label="ดูสลิปที่แนบ" @click="viewer?.open(single)"><img :src="single.slipUrl" alt="">สลิป</button>
             <SlipPickButton v-else icon="mdi-receipt" @pick="pickSlip(single, $event)">แนบสลิป</SlipPickButton>
           </template>
-          <button type="button" class="rbc-link pay__split" @click="add">+ แบ่งจ่ายหลายก้อน</button>
+          <button type="button" class="rbc-link pay__split" @click="add">+ แบ่งจ่าย</button>
         </div>
       </template>
 

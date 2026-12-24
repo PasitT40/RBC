@@ -6,7 +6,7 @@ import ProductStrip from "./ProductStrip.vue";
 import type { ProductRecord } from "~/composables/firestore/types";
 import type { ReservationRecords } from "~/composables/useReservationRecords";
 import { parsePriceInput } from "~/utils/productForm";
-import { formatMoney, formatSigned } from "~/utils/format";
+import { formatDateShort, formatMoney, formatSigned } from "~/utils/format";
 import { buildDepositRows, newPaymentRow, summarizeSavedPayments } from "~/utils/paymentForm";
 import { PAYMENT_METHOD_LABELS } from "~/utils/payments";
 import { toDateKey, toLocalDate } from "~/utils/salesPeriod";
@@ -26,6 +26,15 @@ const isOpen = ref(false);
 const isSaving = ref(false);
 const form = reactive({ price: "" as string | number, date: "", channel: "" });
 const errors = reactive({ price: "", date: "", channel: "" });
+
+/** มือถือย่อวันที่ขายเหลือบรรทัดเดียว ช่องทางขายจะได้อยู่ในจอแรก */
+const isDateOpen = ref(false);
+const openDate = async () => {
+  isDateOpen.value = true;
+  await nextTick();
+  panel.value?.querySelector<HTMLElement>(".sale-date input")?.focus();
+};
+const dateText = computed(() => `${form.date === toDateKey(new Date()) ? "ขายวันนี้" : "ขาย"} ${formatDateShort(form.date)}`);
 
 const bankAccounts = useBankAccountList();
 const soldPrice = computed(() => {
@@ -58,6 +67,7 @@ const open = (target: ProductRecord) => {
   form.channel = "";
   Object.assign(errors, { price: "", date: "", channel: "" });
   isUploadStep.value = false;
+  isDateOpen.value = false;
   fillPayments();
   void bankAccounts.load();
   isOpen.value = true;
@@ -97,6 +107,7 @@ const validate = () => {
   errors.price = soldPrice.value === undefined ? "กรุณากรอกราคาที่ขายได้จริง" : "";
   // วันที่ในอนาคตทำให้ยอดไปโผล่ในเดือนที่ยังมาไม่ถึง
   errors.date = !parseSoldDate(form.date) ? "กรุณาเลือกวันที่ขาย" : form.date > toDateKey(new Date()) ? "วันที่ขายต้องไม่เกินวันนี้" : "";
+  if (errors.date) isDateOpen.value = true;
   errors.channel = form.channel ? "" : "กรุณาเลือกช่องทางขาย";
   const arePaymentsValid = payments.validate();
   return !errors.price && !errors.date && !errors.channel && arePaymentsValid;
@@ -181,7 +192,7 @@ const save = async () => {
 <template>
   <UiDialog :model-value="isOpen" :title="isUploadStep ? 'บันทึกการขายแล้ว' : 'บันทึกการขาย'" form :busy="isSaving || upload.status.value === 'uploading'" initial-focus="input" @close="close" @closed="onClosed" @submit="save">
     <SlipUploadStatus v-if="isUploadStep" :upload="upload" :text="savedText" safe-text="การขายและยอดขายไม่ได้รับผลกระทบ" />
-    <div v-else-if="product" ref="panel" class="rbc-stack">
+    <div v-else-if="product" ref="panel" class="rbc-stack sale">
       <ProductStrip :product="product"> · ราคาตั้ง <b>{{ formatMoney(product.sell_price) }} บาท</b></ProductStrip>
 
       <UiNotice v-if="isReserved" tone="info" icon="mdi-bookmark-outline">
@@ -201,7 +212,8 @@ const save = async () => {
         <div v-if="priceNote && !invalid" role="status" :class="['rbc-hint', priceNote.isWarning && 'sale-warning']">{{ priceNote.text }}</div>
       </UiField>
 
-      <UiField v-slot="{ id, describedBy, invalid }" label="วันที่ขาย *" :error="errors.date" hint="เลือกย้อนหลังได้ แต่ไม่เกินวันนี้">
+      <div v-if="!isDateOpen" class="sale-date-line"><span class="rbc-num">{{ dateText }}</span><button type="button" class="rbc-link" aria-label="แก้วันที่ขาย" @click="openDate">แก้วันที่</button></div>
+      <UiField v-slot="{ id, describedBy, invalid }" :class="['sale-date', !isDateOpen && 'sale-date--closed']" label="วันที่ขาย *" :error="errors.date" hint="เลือกย้อนหลังได้ แต่ไม่เกินวันนี้">
         <input :id="id" v-model="form.date" class="rbc-input" type="date" :max="toDateKey(new Date())" :aria-invalid="invalid" :aria-describedby="describedBy">
       </UiField>
 
@@ -228,4 +240,13 @@ const save = async () => {
 <style scoped>
 .sale-price { height: 48px; font-size: 18px; font-weight: 600; padding-left: 12px; padding-right: 48px; }
 .sale-warning { font-weight: 600; color: var(--rbc-warn-text); }
+.sale-date-line { display: none; }
+@media (max-width: 720px) {
+  .sale { gap: 12px; }
+  .sale :deep(.rbc-pcard) { padding: 6px 8px; }
+  .sale :deep(.rbc-pcard .rbc-vf) { width: 44px; height: 44px; }
+  .sale-date--closed { display: none; }
+  .sale-date-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 500; }
+  .sale-date-line .rbc-link { min-width: 44px; justify-content: center; }
+}
 </style>
