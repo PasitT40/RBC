@@ -1,15 +1,21 @@
 <script setup lang="ts">
+import PaymentRows from "~/components/payments/PaymentRows.vue";
+import SlipUploadActions from "~/components/payments/SlipUploadActions.vue";
+import SlipUploadStatus from "~/components/payments/SlipUploadStatus.vue";
 import ProductStrip from "./ProductStrip.vue";
 import type { ProductRecord } from "~/composables/firestore/types";
 import type { ReservationRecords } from "~/composables/useReservationRecords";
 import { parsePriceInput } from "~/utils/productForm";
 import { formatMoney, formatSigned } from "~/utils/format";
-import { toDateKey } from "~/utils/salesPeriod";
+import { buildDepositRows, newPaymentRow, summarizeSavedPayments } from "~/utils/paymentForm";
+import { PAYMENT_METHOD_LABELS } from "~/utils/payments";
+import { toDateKey, toLocalDate } from "~/utils/salesPeriod";
 
 const props = defineProps<{ reservations: ReservationRecords }>();
 const emit = defineEmits<{ (e: "changed", id: string, patch: Partial<ProductRecord>): void }>();
 
-const SALE_CHANNELS = ["หน้าร้าน", "Facebook", "LINE", "Shopee", "Lazada", "TikTok Shop", "อื่นๆ"];
+// ร้านปิดดีลในแชต รายการเก่าที่เป็นช่องทางอื่นยังแสดงและอยู่ใน CSV ตามเดิม
+const SALE_CHANNELS = ["LINE", "Facebook", "หน้าร้าน", "อื่นๆ"];
 
 const { confirmSale } = useOrdersFirestore();
 const toast = useAppToast();
@@ -21,8 +27,29 @@ const isSaving = ref(false);
 const form = reactive({ price: "" as string | number, date: "", channel: "" });
 const errors = reactive({ price: "", date: "", channel: "" });
 
+const bankAccounts = useBankAccountList();
+const soldPrice = computed(() => {
+  const price = parsePriceInput(form.price);
+  return price !== undefined && price >= 0 ? price : undefined;
+});
+const payments = usePaymentForm(bankAccounts, { price: () => soldPrice.value, baseDate: () => form.date });
+const upload = useSlipUpload();
+const isUploadStep = ref(false);
+const savedText = ref("");
+
 const isReserved = computed(() => product.value?.status === "RESERVED");
 const reservation = computed(() => props.reservations.find(product.value));
+
+/** จากการจองใช้แค่ยอดมัดจำกับวันที่ ชื่อ เบอร์ และหมายเหตุต้องไม่ไปอยู่ในรายการขาย */
+const fillPayments = () => {
+  const reservedAt = toLocalDate(reservation.value?.created_at);
+  const depositRows = buildDepositRows(reservation.value?.deposit_amount, product.value?.sell_price, reservedAt ? toDateKey(reservedAt) : "");
+  payments.reset(depositRows ?? [newPaymentRow()], Boolean(depositRows));
+};
+// ข้อมูลผู้จองอาจโหลดเสร็จหลังเปิดกล่อง เติมให้เฉพาะเมื่อยังไม่ได้แก้อะไร
+watch(reservation, () => {
+  if (isOpen.value && !isSaving.value && !isUploadStep.value && payments.isUntouched()) fillPayments();
+});
 
 const open = (target: ProductRecord) => {
   product.value = target;
@@ -30,22 +57,33 @@ const open = (target: ProductRecord) => {
   form.date = toDateKey(new Date());
   form.channel = "";
   Object.assign(errors, { price: "", date: "", channel: "" });
+  isUploadStep.value = false;
+  fillPayments();
+  void bankAccounts.load();
   isOpen.value = true;
+};
+const onClosed = () => {
+  // เปิดกล่องใหม่ระหว่างที่กล่องเดิมกำลังปิด ห้ามล้างของที่เพิ่งกรอก
+  if (!isOpen.value) payments.reset();
+};
+const close = () => {
+  if (isUploadStep.value) upload.later();
+  else isOpen.value = false;
 };
 defineExpose({ open });
 
 const priceNote = computed<{ text: string; isWarning: boolean } | null>(() => {
-  const soldPrice = parsePriceInput(form.price);
+  const price = soldPrice.value;
   const item = product.value;
-  if (!item || soldPrice === undefined || soldPrice < 0) return null;
-  if (soldPrice === 0) return { text: "ราคา 0 บาท ตรวจสอบอีกครั้งก่อนบันทึก", isWarning: true };
+  if (!item || price === undefined) return null;
+  if (price === 0) return { text: "ราคา 0 บาท ตรวจสอบอีกครั้งก่อนบันทึก", isWarning: true };
   // ไม่แสดงตัวเลขต้นทุน เพราะลูกค้าอาจเห็นหน้าจออยู่
-  if (typeof item.cost_price === "number" && soldPrice < item.cost_price) {
+  if (typeof item.cost_price === "number" && price < item.cost_price) {
     return { text: "ต่ำกว่าราคาทุน ตรวจสอบราคาอีกครั้งก่อนบันทึก", isWarning: true };
   }
   if (typeof item.sell_price !== "number") return null;
-  if (item.sell_price > 0 && soldPrice >= item.sell_price * 5) return { text: "สูงกว่าราคาตั้งเกิน 5 เท่า ตรวจว่าใส่ 0 เกินหรือไม่", isWarning: true };
-  const difference = soldPrice - item.sell_price;
+  if (item.sell_price > 0 && price >= item.sell_price * 5) return { text: "สูงกว่าราคาตั้งเกิน 5 เท่า ตรวจว่าใส่ 0 เกินหรือไม่", isWarning: true };
+  const difference = price - item.sell_price;
   return { text: difference ? `ต่างจากราคาตั้ง ${formatSigned(difference)} บาท` : "เท่ากับราคาตั้ง", isWarning: false };
 });
 
@@ -56,12 +94,12 @@ const parseSoldDate = (key: string) => {
 };
 
 const validate = () => {
-  const price = parsePriceInput(form.price);
-  errors.price = price === undefined || price < 0 ? "กรุณากรอกราคาที่ขายได้จริง" : "";
+  errors.price = soldPrice.value === undefined ? "กรุณากรอกราคาที่ขายได้จริง" : "";
   // วันที่ในอนาคตทำให้ยอดไปโผล่ในเดือนที่ยังมาไม่ถึง
   errors.date = !parseSoldDate(form.date) ? "กรุณาเลือกวันที่ขาย" : form.date > toDateKey(new Date()) ? "วันที่ขายต้องไม่เกินวันนี้" : "";
   errors.channel = form.channel ? "" : "กรุณาเลือกช่องทางขาย";
-  return !errors.price && !errors.date && !errors.channel;
+  const arePaymentsValid = payments.validate();
+  return !errors.price && !errors.date && !errors.channel && arePaymentsValid;
 };
 
 // แก้ช่องไหนแล้ว ข้อผิดพลาดเดิมของช่องนั้นต้องหาย ไม่อย่างนั้นจะบังคำเตือนราคาต่ำกว่าทุน
@@ -74,35 +112,63 @@ const selectPrice = (event: FocusEvent) => (event.target as HTMLInputElement).se
 
 const save = async () => {
   const item = product.value;
-  if (isSaving.value || !item) return;
+  // หลังบันทึกแล้วกล่องเหลือแค่อัปโหลดสลิป กด Enter ต้องไม่บันทึกการขายซ้ำ
+  if (isSaving.value || isUploadStep.value || !item) return;
   if (!validate()) {
     await nextTick();
-    panel.value?.querySelector<HTMLElement>(".rbc-err input, .rbc-err button")?.focus();
+    const field = panel.value?.querySelector<HTMLElement>(".rbc-err input, .rbc-err select, .rbc-err button, [data-pay-error]");
+    field?.focus();
+    field?.scrollIntoView({ block: "center" });
     return;
   }
 
   const soldAt = parseSoldDate(form.date)!;
-  const soldPrice = parsePriceInput(form.price)!;
+  const price = soldPrice.value!;
   const reservationId = item.reservation_id;
+  const received = payments.toInputs();
+  const slips = payments.slipChanges();
+  const summary = summarizeSavedPayments(received, bankAccounts.accounts.value);
   isSaving.value = true;
   try {
-    const result = await confirmSale({ productId: item.id, sold_price: soldPrice, sold_at: soldAt, sold_channel: form.channel });
+    const result = await confirmSale({ productId: item.id, sold_price: price, sold_at: soldAt, sold_channel: form.channel, payments: received });
+    payments.remember(received);
     emit("changed", item.id, {
       last_status_before_sold: item.status ?? "ACTIVE",
       status: "SOLD",
       sold_ref: result.orderId,
-      sold_price: soldPrice,
+      sold_price: price,
       sold_at: soldAt,
       sold_channel: form.channel,
       reservation_id: null,
       updated_at: new Date(),
     });
-    isOpen.value = false;
-    if (result.cleanup === "failed" && reservationId) warnFailed("บันทึกการขายแล้ว", reservationId);
-    else {
-      props.reservations.remove(reservationId);
-      toast.success("บันทึกการขายแล้ว");
+    savedText.value = summary ? `บันทึกการขายแล้ว · ${summary}` : "บันทึกการขายแล้ว";
+    const isCleanupFailed = result.cleanup === "failed" && Boolean(reservationId);
+    if (!isCleanupFailed) props.reservations.remove(reservationId);
+
+    /** isSlipSaved: undefined = ไม่ได้แนบสลิป */
+    const finish = (isSlipSaved?: boolean) => {
+      isOpen.value = false;
+      if (isCleanupFailed) warnFailed("บันทึกการขายแล้ว", reservationId!);
+      if (isSlipSaved === false) toast.success("บันทึกการขายแล้ว ยังไม่มีสลิป แนบทีหลังได้ที่หน้ารายงาน");
+      else if (!isCleanupFailed) toast.success(`${savedText.value}${isSlipSaved ? " · แนบสลิปแล้ว" : ""}`);
+    };
+    if (!slips.length) {
+      finish();
+      return;
     }
+    isUploadStep.value = true;
+    upload.start({
+      orderId: result.orderId,
+      expectedRev: 1,
+      slips,
+      items: slips.map(({ paymentId }) => {
+        const payment = received.find(({ id }) => id === paymentId)!;
+        return { paymentId, url: payments.rows.value.find(({ id }) => id === paymentId)?.slipUrl ?? "", text: `${PAYMENT_METHOD_LABELS[payment.method]} ${formatMoney(payment.amount)} บาท` };
+      }),
+      onSaved: () => undefined,
+      onDone: finish,
+    });
   } catch (error) {
     console.error("บันทึกการขายไม่สำเร็จ", error);
     toast.error(error, "บันทึกการขายไม่สำเร็จ");
@@ -113,8 +179,9 @@ const save = async () => {
 </script>
 
 <template>
-  <UiDialog :model-value="isOpen" title="บันทึกการขาย" form :busy="isSaving" initial-focus="input" @close="isOpen = false" @submit="save">
-    <div v-if="product" ref="panel" class="rbc-stack">
+  <UiDialog :model-value="isOpen" :title="isUploadStep ? 'บันทึกการขายแล้ว' : 'บันทึกการขาย'" form :busy="isSaving || upload.status.value === 'uploading'" initial-focus="input" @close="close" @closed="onClosed" @submit="save">
+    <SlipUploadStatus v-if="isUploadStep" :upload="upload" :text="savedText" safe-text="การขายและยอดขายไม่ได้รับผลกระทบ" />
+    <div v-else-if="product" ref="panel" class="rbc-stack">
       <ProductStrip :product="product"> · ราคาตั้ง <b>{{ formatMoney(product.sell_price) }} บาท</b></ProductStrip>
 
       <UiNotice v-if="isReserved" tone="info" icon="mdi-bookmark-outline">
@@ -138,6 +205,8 @@ const save = async () => {
         <input :id="id" v-model="form.date" class="rbc-input" type="date" :max="toDateKey(new Date())" :aria-invalid="invalid" :aria-describedby="describedBy">
       </UiField>
 
+      <PaymentRows :form="payments" />
+
       <div :class="['rbc-field', errors.channel && 'rbc-err']">
         <span id="sale-channel-label" class="rbc-label">ช่องทางขาย<span class="rbc-req">*</span></span>
         <div class="rbc-chips" role="group" aria-labelledby="sale-channel-label">
@@ -147,8 +216,11 @@ const save = async () => {
       </div>
     </div>
     <template #footer>
-      <UiButton :disabled="isSaving" @click="isOpen = false">ยกเลิก</UiButton>
-      <UiButton type="submit" variant="primary" icon="mdi-check" :loading="isSaving" loading-text="กำลังบันทึก">บันทึกการขาย</UiButton>
+      <SlipUploadActions v-if="isUploadStep" :upload="upload" />
+      <template v-else>
+        <UiButton :disabled="isSaving" @click="isOpen = false">ยกเลิก</UiButton>
+        <UiButton type="submit" variant="primary" icon="mdi-check" :loading="isSaving" loading-text="กำลังบันทึก">บันทึกการขาย</UiButton>
+      </template>
     </template>
   </UiDialog>
 </template>
