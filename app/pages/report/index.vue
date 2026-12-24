@@ -80,6 +80,7 @@ const rows = shallowRef<ReportRow[]>([]);
 const isOrdered = ref(false);
 
 const choosePreset = (value: SalesPeriod) => {
+  setShowsMissing(false);
   now.value = new Date();
   preset.value = value;
   const window = value === "all" ? null : getPeriodWindow(value, now.value);
@@ -92,6 +93,7 @@ const choosePreset = (value: SalesPeriod) => {
 const FIRST_MONTH = "2000-01";
 const chooseMonth = (edge: "from" | "to", value: string) => {
   if (value && value < FIRST_MONTH) return;
+  setShowsMissing(false);
   if (edge === "from") fromMonth.value = value;
   else toMonth.value = value;
   preset.value = fromMonth.value || toMonth.value ? "" : "all";
@@ -134,6 +136,15 @@ const moneyPeriodText = computed(() => {
 const visiblePresets = computed(() => (isMoneyTab.value ? PRESETS.filter((item) => item.value !== "all") : PRESETS));
 const activePreset = computed(() => (isMoneyTab.value ? moneyPreset.value : preset.value));
 const isFilterBusy = computed(() => exporting.value || (loading.value && !isMoneyTab.value));
+
+/* ---------- การขายที่ยังไม่มีข้อมูลรับเงิน ---------- */
+const showsMissing = ref(false);
+/** แถวที่เพิ่งเติมข้อมูลยังอยู่ให้เห็นผล จนกว่าจะปิดตัวกรองหรือโหลดใหม่ */
+const justFilled = shallowRef(new Set<string>());
+const setShowsMissing = (value: boolean) => {
+  showsMissing.value = value;
+  justFilled.value = new Set();
+};
 
 const compareText = computed(() => (dates.value ? `เทียบกับ ${formatDateRange(dates.value.previous.from, dates.value.previous.to)}` : ""));
 
@@ -216,6 +227,7 @@ const loadReport = async () => {
     previousTotals.value = figures.previous;
     undatedCount.value = figures.undated;
     rows.value = page.items.map(toReportRow);
+    justFilled.value = new Set();
     nextCursor.value = page.nextCursor;
     hasMore.value = page.hasMore;
     isOrdered.value = page.ordered;
@@ -325,6 +337,13 @@ const sortTable = (key: SortKey) => {
   isAscending.value = sortKey.value === key ? !isAscending.value : !isNumericKey(key);
   sortKey.value = key;
 };
+const isMissingPayments = (row: ReportRow) => !row.order.payments;
+const missingPayments = computed(() => rows.value.filter(isMissingPayments).length);
+const shownRows = computed(() => (showsMissing.value ? rows.value.filter((row) => isMissingPayments(row) || justFilled.value.has(row.id)) : rows.value));
+const countText = computed(() => (showsMissing.value
+  ? `แสดง ${formatMoney(missingPayments.value)} รายการที่ยังไม่มีข้อมูลรับเงิน${hasMore.value ? ` จาก ${formatMoney(rows.value.length)} รายการที่โหลดแล้ว` : ""}`
+  : `แสดง ${formatMoney(rows.value.length)} จาก ${formatMoney(Math.max(totals.value.count, rows.value.length))} รายการ`));
+
 const sortedRows = computed(() => {
   const key = sortKey.value;
   const compare = key === "sold_at"
@@ -332,7 +351,7 @@ const sortedRows = computed(() => {
     : isNumericKey(key)
       ? (a: ReportRow, b: ReportRow) => Number(a[key]) - Number(b[key])
       : (a: ReportRow, b: ReportRow) => String(a[key]).localeCompare(String(b[key]), "th", { numeric: true });
-  return [...rows.value].sort((a, b) => (isAscending.value ? compare(a, b) : compare(b, a)));
+  return [...shownRows.value].sort((a, b) => (isAscending.value ? compare(a, b) : compare(b, a)));
 });
 const sortState = (key: SortKey) => (sortKey.value !== key ? undefined : isAscending.value ? "ascending" : "descending");
 
@@ -349,6 +368,7 @@ const isEmpty = computed(() => !rows.value.length && !totals.value.count);
 const paymentsDialog = ref<InstanceType<typeof OrderPaymentsDialog> | null>(null);
 const onOrdersChanged = (orders: OrderRecord[]) => {
   const changed = new Map(orders.map((order) => [order.id, order]));
+  if (showsMissing.value) justFilled.value = new Set([...justFilled.value, ...rows.value.filter((row) => changed.has(row.id) && isMissingPayments(row)).map((row) => row.id)]);
   rows.value = rows.value.map((row) => (changed.has(row.id) ? toReportRow(changed.get(row.id)!) : row));
   void pending.load();
 };
@@ -358,6 +378,7 @@ const reloadSales = () => {
 };
 
 watch(isMoneyTab, (isMoney) => {
+  setShowsMissing(false);
   if (!isMoney && areSalesStale) void loadReport();
 });
 
@@ -429,11 +450,19 @@ onMounted(() => {
       <section class="rbc-card">
         <div class="rbc-card__head table-head">
           <h2 class="rbc-card__title">รายการขาย</h2>
-          <template v-if="!loading"><span class="rbc-hint rbc-num">แสดง {{ formatMoney(rows.length) }} จาก {{ formatMoney(Math.max(totals.count, rows.length)) }} รายการ</span><span class="rbc-hint head-right">{{ orderNote }}</span></template>
+          <template v-if="!loading">
+            <span class="rbc-hint rbc-num" role="status">{{ countText }}</span>
+            <button v-if="missingPayments || showsMissing" type="button" class="rbc-chip rbc-num missing-chip" :aria-pressed="showsMissing" @click="setShowsMissing(!showsMissing)">ยังไม่มีข้อมูลรับเงิน {{ formatMoney(missingPayments) }}</button>
+            <span class="rbc-hint head-right">{{ orderNote }}</span>
+          </template>
         </div>
         <div v-if="loading" class="rbc-card__body rbc-stack" aria-busy="true"><div v-for="size in [95, 88, 92, 80, 86]" :key="size" class="rbc-sk" :style="{ width: `${size}%`, height: '20px' }" /></div>
         <template v-else>
-          <div class="rbc-tablewrap table-desktop">
+          <div v-if="!sortedRows.length && showsMissing" class="rbc-card__body none-missing">
+            <template v-if="hasMore">รายการที่โหลดแล้วมีข้อมูลรับเงินครบ</template>
+            <template v-else>การขายในช่วงนี้มีข้อมูลรับเงินครบแล้ว <button type="button" class="rbc-link" @click="setShowsMissing(false)">ดูรายการขายทั้งหมด</button></template>
+          </div>
+          <div v-if="sortedRows.length || !showsMissing" class="rbc-tablewrap table-desktop">
             <table class="rbc-t">
               <thead>
                 <tr>
@@ -471,7 +500,7 @@ onMounted(() => {
             </li>
           </ul>
           <div v-if="hasMore" class="more">
-            <v-icon icon="mdi-information-outline" size="18" /><span>ตารางนี้ยังแสดงไม่ครบทุกรายการ ส่วนไฟล์ CSV มีครบทุกรายการของช่วงที่เลือก</span>
+            <v-icon icon="mdi-information-outline" size="18" /><span>{{ showsMissing ? "ยังโหลดไม่ครบ อาจมีรายการที่ยังไม่มีข้อมูลรับเงินอีก กด “โหลดเพิ่ม” เพื่อดูต่อ" : "ตารางนี้ยังแสดงไม่ครบทุกรายการ ส่วนไฟล์ CSV มีครบทุกรายการของช่วงที่เลือก" }}</span>
             <UiButton size="sm" :loading="loadingMore" loading-text="กำลังโหลด" @click="loadMore">โหลดเพิ่ม</UiButton>
           </div>
           <div v-else-if="missingCount" class="more"><v-icon icon="mdi-information-outline" size="18" /><span>มีอีก {{ formatMoney(missingCount) }} รายการที่รวมในยอดแล้ว แต่ไม่อยู่ในตารางเพราะไม่มีวันที่ขาย ดูได้ในไฟล์ CSV</span></div>
@@ -501,6 +530,8 @@ onMounted(() => {
 .nowrap { white-space: nowrap; }
 .sku-sort { margin-left: 8px; }
 .table-phone { display: none; }
+.missing-chip { height: 34px; font-size: 13px; }
+.none-missing { color: var(--rbc-ink-2); }
 .more { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--rbc-line); font-size: 13px; color: var(--rbc-ink-2); }
 .more > span { flex: 1; min-width: 200px; }
 @media (max-width: 1399px) { .col-id { display: none; } .name { max-width: 240px; } .col-pay > * { width: 136px; } }
@@ -510,6 +541,7 @@ onMounted(() => {
   .filters__presets button { flex: 1 0 auto; justify-content: center; }
   .filters__month { flex: 1; width: auto; min-width: 0; }
   .table-head { flex-wrap: wrap; gap: 2px 12px; }
+  .missing-chip { height: 44px; margin: 6px 0; }
   .table-head .head-right { flex: 0 0 100%; margin: 0; text-align: left; }
   .table-desktop { display: none; }
   .table-phone { display: block; margin: 0; padding: 0; list-style: none; }
