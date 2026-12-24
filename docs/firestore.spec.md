@@ -535,7 +535,10 @@ Steps:
 Changing the date or account of a payment takes it out of its shared bank deposit. The input flag `leaves_deposit`
 does the same without changing either; it is never stored.
 
-A removed payment takes its slip file with it.
+A removed payment takes its slip file with it. When the answer is lost, the file is deleted only after the server confirms that the order does not use it.
+
+The SDK can run the transaction again after its commit went through. If the order is exactly one `payments_rev` ahead and its
+payments equal the ones being saved, field by field, the save counts as done and nothing is written.
 
 ### savePaymentSlips
 Runs after `confirmSale`, never inside it, so a failed upload cannot stop a sale.

@@ -155,6 +155,11 @@ export const buildPaymentFields = (input: {
   return derivePaymentFields(rows, rev);
 };
 
+const COMPARED_FIELDS = ["id", "method", "amount", "fee", "account_id", "received_date", "bank_deposit_id", "slip_path"] as const;
+/** เทียบทีละช่อง เพราะ Firestore ไม่รักษาลำดับ key */
+export const arePaymentsEqual = (a: OrderPayment[], b: OrderPayment[] = []): boolean =>
+  a.length === b.length && a.every((payment, index) => COMPARED_FIELDS.every((field) => (payment[field] ?? null) === (b[index]![field] ?? null)));
+
 export const listSlipPaths = (payments: OrderPayment[] | undefined): string[] =>
   (payments ?? []).flatMap((payment) => (payment.slip_path ? [payment.slip_path] : []));
 

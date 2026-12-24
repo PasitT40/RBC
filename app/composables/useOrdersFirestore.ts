@@ -7,7 +7,7 @@ import { cleanupPaymentSlips, deletePaymentSlips, readPaymentSlip, uploadPayment
 import { assertSellableProduct, getProductStatus } from "./firestore/products";
 import { cleanupReservation } from "./firestore/reservations";
 import { globalRef, monthKey, normalizeDashboardPeriod } from "./firestore/utils";
-import { MAX_DEPOSIT_ORDERS, buildPaymentFields, derivePaymentFields, isPaymentDate, listMonths, listSlipPaths, splitFee, toAccountSnapshot } from "../utils/payments";
+import { MAX_DEPOSIT_ORDERS, arePaymentsEqual, buildPaymentFields, derivePaymentFields, isPaymentDate, listMonths, listSlipPaths, splitFee, toAccountSnapshot } from "../utils/payments";
 
 const MAX_RECEIVED_ORDERS = 5000;
 const MAX_PENDING_ORDERS = 1000;
@@ -317,36 +317,52 @@ export function useOrdersFirestore() {
 
   // Payment edits compare payments_rev, not updated_at: a cost edit also changes updated_at.
   const saveOrderPayments = async (input: SaveOrderPaymentsInput) => {
-    const { fields, previousSlips } = await runTransaction($db, async (tx) => {
+    // Slips the write leaves without a payment. Set only by the run that writes: a later run sees the saved order.
+    let removedSlips: string[] | null = null;
+    const save = () => runTransaction($db, async (tx) => {
       const oRef = doc($db, "orders", input.orderId);
       const oSnap = await tx.get(oRef);
       if (!oSnap.exists()) throw new Error("Order not found");
       const order = oSnap.data() as OrderRecord;
       if (order.status !== "CONFIRMED") throw new Error("Order is not confirmed");
       const rev = order.payments_rev ?? 0;
+      const build = (nextRev: number) => buildPaymentFields({
+        payments: input.payments, soldPrice: Number(order.sold_price ?? 0), rev: nextRev, previous: order.payments,
+      });
+      // The SDK runs this again when the commit went through but its answer was lost.
+      if (rev === input.expectedRev + 1) {
+        const saved = build(rev);
+        if (arePaymentsEqual(saved.payments, order.payments)) return saved;
+      }
       if (rev !== input.expectedRev) throw new Error("Payments have changed");
 
-      const next = buildPaymentFields({
-        payments: input.payments, soldPrice: Number(order.sold_price ?? 0), rev: rev + 1, previous: order.payments,
-      });
+      const next = build(rev + 1);
       tx.update(oRef, { ...next, updated_at: serverTimestamp() });
-      return { fields: next, previousSlips: listSlipPaths(order.payments) };
+      const kept = listSlipPaths(next.payments);
+      removedSlips = listSlipPaths(order.payments).filter((path) => !kept.includes(path));
+      return next;
+    });
+
+    const fields = await save().catch(async (error) => {
+      // The write may still have gone through.
+      if (removedSlips?.length) await deleteUnusedSlips(input.orderId, removedSlips);
+      throw error;
     });
     // A removed payment takes its slip with it.
-    const kept = listSlipPaths(fields.payments);
-    await deletePaymentSlips($storage, previousSlips.filter((path) => !kept.includes(path)));
+    if (removedSlips) await deletePaymentSlips($storage, removedSlips);
+    else await cleanupPaymentSlips($storage, input.orderId, listSlipPaths(fields.payments));
     return fields;
   };
 
-  /** Deletes new uploads after a failed save, unless the order turns out to use them after all. */
-  const discardUploads = async (orderId: string, paths: string[]) => {
+  /** After a save that failed or lost its answer: deletes these files only when the server says the order does not use them. */
+  const deleteUnusedSlips = async (orderId: string, paths: string[]) => {
     try {
       const snap = await getDocFromServer(doc($db, "orders", orderId));
       const used = snap.exists() ? listSlipPaths((snap.data() as OrderRecord).payments) : [];
       await deletePaymentSlips($storage, paths.filter((path) => !used.includes(path)));
     } catch (error) {
       // Not known whether the save went through: a leftover file is better than a lost slip.
-      console.warn("Kept uploaded payment slips after a failed save:", error);
+      console.warn("Kept payment slips after a failed save:", error);
     }
   };
 
@@ -396,7 +412,7 @@ export function useOrdersFirestore() {
     });
 
     const fields = await save().catch(async (error) => {
-      await discardUploads(orderId, uploaded);
+      await deleteUnusedSlips(orderId, uploaded);
       throw error;
     });
     await deletePaymentSlips($storage, replaced);

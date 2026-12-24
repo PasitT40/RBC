@@ -806,3 +806,48 @@ test("the total is not called complete while a part cannot be read", () => {
   assert.match(messages(""), /ลบก้อนนี้ออก/);
   assert.match(formErrors([form.newPaymentRow({ id: "x", amount: "1e3" })], 1000).rows.x.amount, /ใส่เป็นตัวเลข/);
 });
+
+test("the SDK running a payment save again after its commit is still one success, and a removed part takes its slip", async () => {
+  newProduct("a");
+  await sell("a", [row({ amount: 400 }), row({ id: "p2", amount: 600 })]);
+  await saveSlips("a", 1, [{ paymentId: "p1", file: slip() }, { paymentId: "p2", file: slip() }]);
+  const [kept] = slipPaths("a");
+  const merged = { orderId: "o-a", expectedRev: 2, payments: [row()] };
+  db.hooks.rerunAfterCommit = true;
+  const fields = await orders.saveOrderPayments(merged);
+  assert.deepEqual([fields.payments_rev, fields.payments.length, fields.payments[0].slip_path], [3, 1, kept]);
+  assert.equal(db.read("orders/o-a").payments_rev, 3);
+  assert.deepEqual(stored(), [kept]);
+  // Firestore does not keep the order of keys inside a map.
+  const order = db.read("orders/o-a");
+  db.seed("orders/o-a", { ...order, payments: order.payments.map((payment) => Object.fromEntries(Object.entries(payment).reverse())) });
+  assert.equal((await orders.saveOrderPayments(merged)).payments_rev, 3);
+});
+
+test("a removed part takes its slip even when the answer never came", async () => {
+  newProduct("a");
+  await sell("a", [row({ amount: 400 }), row({ id: "p2", amount: 600 })]);
+  await saveSlips("a", 1, [{ paymentId: "p2", file: slip() }]);
+  db.hooks.afterCommit = () => { throw new Error("connection lost"); };
+  await assert.rejects(orders.saveOrderPayments({ orderId: "o-a", expectedRev: 2, payments: [row()] }), /connection lost/);
+  assert.deepEqual([stored(), slipPaths("a")], [[], [null]]);
+  // A save that never went through keeps the file.
+  await saveSlips("a", 3, [{ paymentId: "p1", file: slip() }]);
+  db.hooks.beforeCommit = () => { throw new Error("connection lost"); };
+  await assert.rejects(orders.saveOrderPayments({ orderId: "o-a", expectedRev: 4, payments: [row({ id: "new" })] }), /connection lost/);
+  assert.deepEqual(stored(), slipPaths("a"));
+});
+
+test("another device's save one revision ahead is still a conflict", async () => {
+  const mine = { orderId: "o-a", expectedRev: 1, payments: [row()] };
+  const others = { amount: [row({ amount: 900 }), cash({ id: "c", amount: 100 })], id: [row({ id: "x" })], method: [row({ method: "CREDIT_CARD" })], fee: [row({ fee: 5 })], date: [row({ received_date: "2026-12-02" })], account: [row({ account_id: "B" })] };
+  for (const [name, payments] of Object.entries(others)) {
+    db.reset();
+    newProduct("a");
+    await sell("a", [row()]);
+    await orders.saveOrderPayments({ orderId: "o-a", expectedRev: 1, payments });
+    const before = db.read("orders/o-a");
+    await assert.rejects(orders.saveOrderPayments(mine), /Payments have changed/, name);
+    assert.deepEqual(db.read("orders/o-a"), before, name);
+  }
+});
