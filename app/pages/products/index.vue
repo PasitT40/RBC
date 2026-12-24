@@ -15,7 +15,7 @@ import { PRODUCT_STATUS_META, type ProductDisplayStatus } from "~/utils/productS
 import { toLocalDate } from "~/utils/salesPeriod";
 
 const { getAllProducts, toggleShow, deleteProduct, restoreProduct } = useProductsFirestore();
-const { undoSale } = useOrdersFirestore();
+const { getOrder, undoSale } = useOrdersFirestore();
 const { releaseReservation } = useReservationsFirestore();
 const toast = useAppToast();
 const { isPhone, isCompact } = useViewport();
@@ -277,9 +277,25 @@ type RowAction = "delete" | "undo" | "restore";
 const confirmTarget = ref<{ action: RowAction; item: ProductRecord } | null>(null);
 const confirmOpen = ref(false);
 const confirmLoading = ref(false);
+/** unknown = ยังโหลดไม่ได้ ต้องไม่ทำให้ยกเลิกการขายไม่ได้ */
+type UndonePayments = "none" | "some" | "slips" | "unknown";
+const undonePayments = ref<UndonePayments>("none");
+const checkUndonePayments = async (item: ProductRecord) => {
+  undonePayments.value = "none";
+  if (!item.sold_ref) return;
+  let found: UndonePayments = "unknown";
+  try {
+    const { payments = [] } = await getOrder(item.sold_ref);
+    found = payments.some((payment) => payment.slip_path) ? "slips" : payments.length ? "some" : "none";
+  } catch (error) {
+    console.error("โหลดข้อมูลรับเงินของการขายนี้ไม่สำเร็จ", error);
+  }
+  if (confirmTarget.value?.item.id === item.id) undonePayments.value = found;
+};
 const askConfirm = (action: RowAction, item: ProductRecord) => {
   confirmTarget.value = { action, item };
   confirmOpen.value = true;
+  if (action === "undo") void checkUndonePayments(item);
 };
 
 const undoneStatus = computed(() => confirmTarget.value?.item.last_status_before_sold ?? "ACTIVE");
@@ -551,6 +567,7 @@ const deleteLeftovers = async () => {
         <template v-else-if="confirmTarget.action === 'undo'">
           จะกลับเป็นสถานะ "{{ PRODUCT_STATUS_META[undoneStatus].label }}" และยอดขาย <b>{{ formatMoney(confirmTarget.item.sold_price) }} บาท</b> พร้อมกำไรของรายการนี้จะถูกหักออกจากรายงาน
           <template v-if="undoneStatus === 'RESERVED'"><br>ข้อมูลผู้จองเดิมถูกลบไปแล้วตอนบันทึกการขาย กรอกใหม่ได้ที่ "ข้อมูลการจอง"</template>
+          <template v-if="undonePayments !== 'none'"><br>{{ undonePayments === "unknown" ? "ถ้าบันทึกรับเงินไว้ " : "" }}เงินที่รับแล้วจะไม่นับในยอดเงินเข้าบัญชี<template v-if="undonePayments !== 'some'"> สลิปยังเก็บไว้จนกว่าจะลบเองที่หน้ารายงาน</template> ถ้าขายใหม่ต้องบันทึกรับเงินอีกครั้ง</template>
         </template>
         <template v-else>จะกลับมาอยู่ในรายการสินค้าแบบซ่อนจากหน้าเว็บ ต้องเปิดแสดงบนหน้าเว็บเองอีกครั้ง</template>
       </template>
