@@ -13,6 +13,7 @@ const sales = await import("../../app/utils/salesPeriod.ts");
 const state = await import("../../app/utils/productState.ts");
 const { buildPostText, buildProductUrl } = await import("../../app/utils/postText.ts");
 const draft = await import("../../app/utils/productDraft.ts");
+const { toCsv } = await import("../../app/utils/csv.ts");
 
 const at = (y, m, d, h = 12) => new Date(y, m - 1, d, h);
 const order = (y, m, d, price = 100, profit = 10) => ({
@@ -103,4 +104,10 @@ test("drafts expire, ignore bad data and are separate per user and database", ()
   const data = new Map([["rbc-theme", "dark"], [draft.draftKey("dev", "u"), "1"], [draft.draftKey("prod", "v"), "1"]]);
   draft.removeAllDrafts({ get length() { return data.size; }, key: (i) => [...data.keys()][i], getItem: (k) => data.get(k), setItem() {}, removeItem: (k) => data.delete(k) });
   assert.deepEqual([...data.keys()], ["rbc-theme"]);
+});
+
+test("a CSV cell is never run as a formula, and numbers stay numbers", () => {
+  for (const text of ["=1+1", "+66812345678", "-cmd", "@SUM(A1)", "\t=1", "\r=1", "-1+2", "--1"]) assert.equal(toCsv([[text]]), `"'${text}"`);
+  for (const value of ["-500", "-500.25", "-", "", "1000", "กล้อง =1", "24/12/2026", -500, 0.5, -1e-7]) assert.equal(toCsv([[value]]), `"${value}"`);
+  assert.equal(toCsv([['=HYPERLINK("x")', "-500"], ["a", 1]]), `"'=HYPERLINK(""x"")","-500"\n"a","1"`);
 });

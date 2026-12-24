@@ -1,5 +1,14 @@
+/**
+ * ข้อความที่ขึ้นต้นด้วยอักขระเหล่านี้ โปรแกรมตารางจะรันเป็นสูตร จึงใส่ ' นำหน้า
+ * ตัวเลขธรรมดาอย่าง -500 และขีดเดี่ยวที่แปลว่าไม่มีข้อมูล ต้องคงเดิม
+ */
+const toSafeCell = (cell: string | number): string => {
+  const text = String(cell);
+  return typeof cell === "string" && /^[=+\-@\t\r]/.test(text) && !/^-(\d+(\.\d+)?)?$/.test(text) ? `'${text}` : text;
+};
+
 export const toCsv = (rows: (string | number)[][]): string =>
-  rows.map((line) => line.map((cell) => `"${String(cell).replace(/"/g, "\"\"")}"`).join(",")).join("\n");
+  rows.map((line) => line.map((cell) => `"${toSafeCell(cell).replace(/"/g, "\"\"")}"`).join(",")).join("\n");
 
 /** ใส่ BOM ให้ Excel อ่านภาษาไทยได้ */
 export const downloadCsv = (fileName: string, rows: (string | number)[][]) => {
