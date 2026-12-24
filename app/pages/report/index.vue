@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { format } from "date-fns";
 import LoadError from "~/components/LoadError.vue";
+import OrderPaymentsDialog from "~/components/payments/OrderPaymentsDialog.vue";
+import PaymentCell from "~/components/payments/PaymentCell.vue";
+import MoneyTab from "~/components/report/MoneyTab.vue";
 import BrandBars from "~/components/sales/BrandBars.vue";
 import SalesFigures from "~/components/sales/SalesFigures.vue";
 import type { OrderRecord, PageCursor } from "~/composables/firestore/types";
 import { TOO_MANY_ORDERS_MESSAGE, type BrandPoint } from "~/composables/useDashboard";
+import { downloadCsv } from "~/utils/csv";
 import { formatDateRange, formatDateShort, formatMoney, formatMonthKey, formatSigned } from "~/utils/format";
+import { describeOrderPayments } from "~/utils/paymentForm";
+import { MAX_PAYMENT_MONTHS } from "~/utils/payments";
 import {
   getPeriodDates, getPeriodWindow, groupByBrand, ordersInPeriod, ordersInPreviousPeriod, sumOrders, toLocalDate,
   type SalesPeriod, type SalesTotals,
@@ -22,6 +28,7 @@ type ReportRow = {
   sold_price: number;
   profit: number;
   sold_channel: string;
+  order: OrderRecord;
 };
 type SortKey = "sold_at" | "name" | "category_name" | "brand_name" | "sold_channel" | "cost_price_at_sale" | "sold_price" | "profit" | "sku";
 
@@ -39,6 +46,17 @@ const EMPTY_TOTALS: SalesTotals = { count: 0, sales: 0, cost: 0, profit: 0 };
 const { getDashboardStats, getDashboardBrandStats, getConfirmedOrdersForDashboard } = useDashboardFirestore();
 const { getReportPage } = useOrdersFirestore();
 const appToast = useAppToast();
+
+/* ---------- แท็บ ---------- */
+const route = useRoute();
+const router = useRouter();
+// หน้าเว็บถูก generate โดยไม่มี query จึงรอให้ mount ก่อน ไม่อย่างนั้น hydrate ไม่ตรงกัน
+const isMounted = ref(false);
+const isMoneyTab = computed(() => isMounted.value && route.query.tab === "money");
+const chooseTab = (isMoney: boolean) => router.replace({ query: { ...route.query, tab: isMoney ? "money" : undefined } });
+
+const pending = usePendingPayments();
+const bankAccounts = useBankAccountList();
 
 const loading = ref(true);
 const loadError = ref("");
@@ -67,7 +85,7 @@ const choosePreset = (value: SalesPeriod) => {
   const window = value === "all" ? null : getPeriodWindow(value, now.value);
   fromMonth.value = window?.fromMonth ?? "";
   toMonth.value = window?.toMonth ?? "";
-  void loadReport();
+  refreshSales();
 };
 
 /** ระหว่างพิมพ์ปี ช่องเดือนส่งค่าอย่าง 0002-10 ออกมาก่อน ยังไม่ต้องโหลด */
@@ -77,7 +95,7 @@ const chooseMonth = (edge: "from" | "to", value: string) => {
   if (edge === "from") fromMonth.value = value;
   else toMonth.value = value;
   preset.value = fromMonth.value || toMonth.value ? "" : "all";
-  void loadReport();
+  refreshSales();
 };
 
 /** กรอกเดือนเดียวหมายถึงเดือนนั้นเดือนเดียว และสลับให้เองถ้าใส่เดือนกลับด้าน */
@@ -96,6 +114,27 @@ const periodText = computed(() => {
   if (!from || !to) return "ทุกช่วงเวลา";
   return from === to ? formatMonthKey(from) : `${formatMonthKey(from)} – ${formatMonthKey(to)}`;
 });
+
+/* แท็บเงินเข้าบัญชีไม่มี "ทั้งหมด" จึงแสดงปีนี้แทน โดยตัวกรองของแท็บยอดขายยังเป็นค่าเดิม */
+const moneyPreset = computed(() => (preset.value === "all" ? "year" : preset.value));
+const moneyFilter = computed(() => {
+  if (!moneyPreset.value) return { fromMonth: reportFilter.value.fromMonth!, toMonth: reportFilter.value.toMonth! };
+  const { fromMonth: from, toMonth: to } = getPeriodWindow(moneyPreset.value as Exclude<SalesPeriod, "all">, now.value);
+  return { fromMonth: from, toMonth: to };
+});
+const moneyRange = computed(() => {
+  const [from, to] = [moneyFilter.value.fromMonth, moneyFilter.value.toMonth].map((key) => Number(key.slice(0, 4)) * 12 + Number(key.slice(5, 7)));
+  return to! - from! < MAX_PAYMENT_MONTHS ? moneyFilter.value : null;
+});
+const moneyPeriodText = computed(() => {
+  if (!moneyPreset.value) return periodText.value;
+  const { current } = getPeriodDates(getPeriodWindow(moneyPreset.value as Exclude<SalesPeriod, "all">, now.value), now.value);
+  return formatDateRange(current.from, current.to);
+});
+const visiblePresets = computed(() => (isMoneyTab.value ? PRESETS.filter((item) => item.value !== "all") : PRESETS));
+const activePreset = computed(() => (isMoneyTab.value ? moneyPreset.value : preset.value));
+const isFilterBusy = computed(() => exporting.value || (loading.value && !isMoneyTab.value));
+
 const compareText = computed(() => (dates.value ? `เทียบกับ ${formatDateRange(dates.value.previous.from, dates.value.previous.to)}` : ""));
 
 const formatDate = (value: unknown) => {
@@ -115,6 +154,7 @@ const toReportRow = (item: OrderRecord): ReportRow => ({
   sold_price: Number(item.sold_price ?? 0),
   profit: Number(item.profit ?? 0),
   sold_channel: String(item.sold_channel ?? "-"),
+  order: item,
 });
 
 const loadFigures = async () => {
@@ -161,7 +201,10 @@ const loadTablePage = async (cursor?: PageCursor, ordered = true) => {
 // เปลี่ยนช่วงเดือนเร็ว ๆ คำตอบของช่วงเก่าอาจมาทีหลัง ใช้เฉพาะคำขอล่าสุด
 let latestRequestId = 0;
 
+/** ยอดขายโหลดเมื่อเปิดแท็บนั้นเท่านั้น เปลี่ยนช่วงหรือเงินเข้าในอีกแท็บให้โหลดใหม่ตอนกลับมา */
+let areSalesStale = true;
 const loadReport = async () => {
+  areSalesStale = false;
   const requestId = ++latestRequestId;
   loading.value = true;
   loadError.value = "";
@@ -183,6 +226,11 @@ const loadReport = async () => {
   } finally {
     if (requestId === latestRequestId) loading.value = false;
   }
+};
+
+const refreshSales = () => {
+  areSalesStale = true;
+  if (!isMoneyTab.value) void loadReport();
 };
 
 const loadMore = async () => {
@@ -233,7 +281,7 @@ const exportCsv = async () => {
       return;
     }
 
-    const header = ["เลขที่รายการ", "SKU", "หมวดหมู่", "สินค้า", "แบรนด์", "วันที่ขาย", "ราคาทุน", "ราคาขาย", "กำไรสุทธิ", "ช่องทางการขาย"];
+    const header = ["เลขที่รายการ", "SKU", "หมวดหมู่", "สินค้า", "แบรนด์", "วันที่ขาย", "ราคาทุน", "ราคาขาย", "กำไรสุทธิ", "ช่องทางการขาย", "วิธีรับเงิน", "บัญชีรับเงิน", "สถานะเงิน", "สลิป"];
     const lines = exportRows.map((row) => [
       row.id,
       row.sku,
@@ -245,19 +293,10 @@ const exportCsv = async () => {
       String(row.sold_price),
       String(row.profit),
       row.sold_channel,
+      ...describeOrderPayments(row.order, bankAccounts.accounts.value).csv,
     ]);
 
-    const csv = [header, ...lines]
-      .map((line) => line.map((cell) => `"${String(cell).replace(/"/g, "\"\"")}"`).join(","))
-      .join("\n");
-
-    const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = fileName;
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadCsv(fileName, [header, ...lines]);
     appToast.success(`ดาวน์โหลดไฟล์แล้ว ${formatMoney(exportRows.length)} รายการ`);
   } catch (error) {
     console.error("ดาวน์โหลดรายงานไม่สำเร็จ", error);
@@ -306,22 +345,46 @@ const missingCount = computed(() => (isOrdered.value && !hasMore.value ? Math.ma
 const profitClass = (value: number) => (value > 0 ? "rbc-text-ok" : value < 0 ? "rbc-text-danger" : "rbc-muted");
 const isEmpty = computed(() => !rows.value.length && !totals.value.count);
 
+/* ---------- ข้อมูลรับเงินของรายการขาย ---------- */
+const paymentsDialog = ref<InstanceType<typeof OrderPaymentsDialog> | null>(null);
+const onOrdersChanged = (orders: OrderRecord[]) => {
+  const changed = new Map(orders.map((order) => [order.id, order]));
+  rows.value = rows.value.map((row) => (changed.has(row.id) ? toReportRow(changed.get(row.id)!) : row));
+  void pending.load();
+};
+const reloadSales = () => {
+  void loadReport();
+  void pending.load();
+};
+
+watch(isMoneyTab, (isMoney) => {
+  if (!isMoney && areSalesStale) void loadReport();
+});
+
 onMounted(() => {
   now.value = new Date();
-  void loadReport();
+  isMounted.value = true;
+  if (!isMoneyTab.value) void loadReport();
+  void pending.load();
+  void bankAccounts.load();
 });
 </script>
 
 <template>
   <div>
-    <TopbarTeleport to="#rbc-topbar-subtitle"><span class="rbc-num">{{ periodText }}</span></TopbarTeleport>
-    <TopbarTeleport to="#rbc-topbar-actions">
+    <TopbarTeleport to="#rbc-topbar-subtitle"><span class="rbc-num">{{ isMoneyTab ? moneyPeriodText : periodText }}</span></TopbarTeleport>
+    <TopbarTeleport v-if="!isMoneyTab" to="#rbc-topbar-actions">
       <UiButton variant="primary" icon="mdi-download" :loading="exporting" loading-text="กำลังเตรียมไฟล์" :disabled="loading || Boolean(loadError) || isEmpty" @click="exportCsv">ดาวน์โหลด CSV</UiButton>
     </TopbarTeleport>
 
+    <div class="rbc-tabs tabs" role="group" aria-label="ส่วนของรายงาน">
+      <button type="button" class="rbc-tab" :aria-pressed="!isMoneyTab" @click="chooseTab(false)">ยอดขาย</button>
+      <button type="button" class="rbc-tab" :aria-pressed="isMoneyTab" @click="chooseTab(true)">เงินเข้าบัญชี<span v-if="pending.status.value === 'ready' && !pending.isTruncated.value && pending.items.value.length" class="rbc-badge rbc-badge--warn rbc-badge--plain rbc-num">รอเข้า {{ formatMoney(pending.items.value.length) }}</span></button>
+    </div>
+
     <div class="filters">
       <div class="rbc-seg filters__presets" role="group" aria-label="ช่วงเวลา">
-        <button v-for="item in PRESETS" :key="item.value" type="button" :aria-pressed="preset === item.value" :disabled="loading || exporting" @click="choosePreset(item.value)">{{ item.label }}</button>
+        <button v-for="item in visiblePresets" :key="item.value" type="button" :aria-pressed="activePreset === item.value" :disabled="isFilterBusy" @click="choosePreset(item.value)">{{ item.label }}</button>
       </div>
       <UiField v-slot="{ id }" class="filters__month" label="จากเดือน">
         <input :id="id" class="rbc-input" :min="FIRST_MONTH" type="month" :value="fromMonth" :disabled="exporting" @change="chooseMonth('from', ($event.target as HTMLInputElement).value)">
@@ -329,10 +392,15 @@ onMounted(() => {
       <UiField v-slot="{ id }" class="filters__month" label="ถึงเดือน">
         <input :id="id" class="rbc-input" :min="FIRST_MONTH" type="month" :value="toMonth" :disabled="exporting" @change="chooseMonth('to', ($event.target as HTMLInputElement).value)">
       </UiField>
-      <UiButton v-if="!preset" variant="ghost" icon="mdi-close" :disabled="loading || exporting" @click="choosePreset('all')">ล้างช่วง</UiButton>
+      <UiButton v-if="!preset" variant="ghost" icon="mdi-close" :disabled="isFilterBusy" @click="choosePreset('all')">ล้างช่วง</UiButton>
     </div>
 
-    <div v-if="loadError && !loading" class="rbc-card">
+    <template v-if="isMoneyTab">
+      <p class="rbc-hint money-note">แท็บนี้นับตามวันที่เงินเข้า ไม่ใช่วันที่ขาย ยอดจึงอาจไม่เท่ากับแท็บยอดขาย · ดูได้ครั้งละไม่เกิน 12 เดือน</p>
+      <UiNotice v-if="!moneyRange" class="money-note" tone="warn">ช่วงที่เลือกยาวเกิน 12 เดือน เลือกช่วงให้สั้นลง</UiNotice>
+      <MoneyTab :range="moneyRange" :period-text="moneyPeriodText" :pending="pending" :bank-accounts="bankAccounts" @changed="areSalesStale = true" />
+    </template>
+    <div v-else-if="loadError && !loading" class="rbc-card">
       <LoadError title="โหลดรายงานไม่สำเร็จ" :message="loadError" @retry="loadReport" />
     </div>
     <div v-else-if="!loading && isEmpty" class="rbc-card">
@@ -369,11 +437,14 @@ onMounted(() => {
             <table class="rbc-t">
               <thead>
                 <tr>
-                  <th v-for="column in COLUMNS" :key="column.key" scope="col" :class="[column.numeric && 'rbc-r', column.className]" :aria-sort="sortState(column.key)">
-                    <button type="button" @click="sortTable(column.key)">{{ column.label }}<v-icon v-if="sortKey === column.key" :icon="isAscending ? 'mdi-arrow-up' : 'mdi-arrow-down'" size="15" /></button>
-                    <template v-if="column.key === 'name'"> <button type="button" class="sku-sort" :aria-pressed="sortKey === 'sku'" @click="sortTable('sku')">SKU<v-icon v-if="sortKey === 'sku'" :icon="isAscending ? 'mdi-arrow-up' : 'mdi-arrow-down'" size="15" /></button></template>
-                  </th>
-                  <th scope="col" class="col-wide">เลขที่รายการ</th>
+                  <template v-for="column in COLUMNS" :key="column.key">
+                    <th v-if="column.key === 'cost_price_at_sale'" scope="col">รับเงิน</th>
+                    <th scope="col" :class="[column.numeric && 'rbc-r', column.className]" :aria-sort="sortState(column.key)">
+                      <button type="button" @click="sortTable(column.key)">{{ column.label }}<v-icon v-if="sortKey === column.key" :icon="isAscending ? 'mdi-arrow-up' : 'mdi-arrow-down'" size="15" /></button>
+                      <template v-if="column.key === 'name'"> <button type="button" class="sku-sort" :aria-pressed="sortKey === 'sku'" @click="sortTable('sku')">SKU<v-icon v-if="sortKey === 'sku'" :icon="isAscending ? 'mdi-arrow-up' : 'mdi-arrow-down'" size="15" /></button></template>
+                    </th>
+                  </template>
+                  <th scope="col" class="col-id">เลขที่รายการ</th>
                 </tr>
               </thead>
               <tbody>
@@ -383,10 +454,11 @@ onMounted(() => {
                   <td class="col-wide">{{ row.category_name }}</td>
                   <td>{{ row.brand_name }}</td>
                   <td>{{ row.sold_channel }}</td>
+                  <td class="col-pay"><PaymentCell :order="row.order" :accounts="bankAccounts.accounts.value" @open="paymentsDialog?.open(row.order)" /></td>
                   <td class="rbc-r rbc-num">{{ formatMoney(row.cost_price_at_sale) }}</td>
                   <td class="rbc-r rbc-num strong">{{ formatMoney(row.sold_price) }}</td>
                   <td :class="['rbc-r rbc-num strong', profitClass(row.profit)]">{{ formatSigned(row.profit) }}</td>
-                  <td class="col-wide minor rbc-num">{{ row.id }}</td>
+                  <td class="col-id minor rbc-num">{{ row.id }}</td>
                 </tr>
               </tbody>
             </table>
@@ -395,6 +467,7 @@ onMounted(() => {
             <li v-for="row in sortedRows" :key="row.id">
               <span class="strong">{{ row.name }}</span><span class="rbc-num strong right">{{ formatMoney(row.sold_price) }}</span>
               <span class="minor rbc-num">{{ formatDateShort(row.sold_at) }} · {{ row.sold_channel }} · {{ row.sku }}</span><span :class="['rbc-num right small', profitClass(row.profit)]"><span class="rbc-sr">กำไร </span>{{ formatSigned(row.profit) }}</span>
+              <PaymentCell class="phone-pay" :order="row.order" :accounts="bankAccounts.accounts.value" @open="paymentsDialog?.open(row.order)" />
             </li>
           </ul>
           <div v-if="hasMore" class="more">
@@ -405,10 +478,15 @@ onMounted(() => {
         </template>
       </section>
     </div>
+    <OrderPaymentsDialog ref="paymentsDialog" :bank-accounts="bankAccounts" @changed="onOrdersChanged" @reload="reloadSales" />
   </div>
 </template>
 
 <style scoped>
+.tabs { margin-bottom: 14px; }
+.money-note { margin-bottom: 14px; }
+.col-pay > * { width: 168px; }
+.phone-pay { grid-column: 1 / -1; justify-items: start; }
 .filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-bottom: 14px; }
 .filters__month { width: 168px; }
 .report { display: grid; gap: 14px; }
@@ -425,6 +503,7 @@ onMounted(() => {
 .table-phone { display: none; }
 .more { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--rbc-line); font-size: 13px; color: var(--rbc-ink-2); }
 .more > span { flex: 1; min-width: 200px; }
+@media (max-width: 1399px) { .col-id { display: none; } .name { max-width: 240px; } .col-pay > * { width: 136px; } }
 @media (max-width: 1100px) { .col-wide { display: none; } .name { max-width: 240px; } }
 @media (max-width: 720px) {
   .filters__presets { display: flex; width: 100%; overflow-x: auto; scrollbar-width: none; }
