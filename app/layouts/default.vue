@@ -15,6 +15,7 @@ const DAILY_MENU = [
 ];
 const SETUP_MENU = [
   { title: "หมวดหมู่และแบรนด์", short: "หมวดหมู่", icon: "mdi-tag-multiple-outline", to: "/categories" },
+  { title: "บัญชีรับเงิน", short: "รับเงิน", icon: "mdi-bank-outline", to: "/accounts" },
   { title: "หน้าเว็บ", icon: "mdi-web", to: "/settings" },
 ];
 const MENU_GROUPS = [
