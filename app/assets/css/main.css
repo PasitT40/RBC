@@ -363,6 +363,7 @@ table.rbc-t { width: 100%; border-collapse: collapse; font-size: 14px; }
 .rbc-dialog__head { display: flex; align-items: center; gap: 12px; padding: 16px 20px 12px; }
 .rbc-dialog__title { font-size: 18px; font-weight: 600; line-height: 1.4; }
 .rbc-dialog__close { margin-left: auto; }
+.rbc-dialog__head > * + * + .rbc-dialog__close { margin-left: 0; }
 .rbc-dialog__body { padding: 4px 20px 20px; display: grid; gap: 16px; overflow-y: auto; }
 .rbc-dialog__foot { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--rbc-line); }
 .rbc-dialog__foot .rbc-grow { margin-right: auto; }

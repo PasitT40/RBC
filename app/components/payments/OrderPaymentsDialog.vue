@@ -9,6 +9,7 @@ import type { BankAccountList } from "~/composables/useBankAccountList";
 import { formatDateShort, formatMoney } from "~/utils/format";
 import { checkFreshOrder, newPaymentRow, rowFromPayment, type OrderConflict } from "~/utils/paymentForm";
 import { PAYMENT_METHOD_LABELS } from "~/utils/payments";
+import { buildSaleSummary } from "~/utils/saleSummary";
 import { toDateKey, toLocalDate } from "~/utils/salesPeriod";
 
 const props = defineProps<{ bankAccounts: BankAccountList }>();
@@ -131,6 +132,15 @@ const reload = async () => {
   }
 };
 
+/* ---------- สรุปให้ลูกค้า ---------- */
+const { copy: copySummary } = useSaleSummaryCopy();
+/** ใช้ค่าที่บันทึกแล้วเท่านั้น ว่าง = ไม่มีปุ่ม */
+const summaryText = computed(() => (!order.value || conflict.value || isUploadStep.value ? "" : buildSaleSummary({
+  name: order.value.product_snapshot?.name, sku: order.value.product_snapshot?.sku,
+  price: order.value.sold_price, soldAt: order.value.sold_at, payments: order.value.payments,
+})));
+const hasUnsavedChanges = computed(() => !payments.isUntouched());
+
 const panel = ref<HTMLElement | null>(null);
 const save = async () => {
   const target = order.value;
@@ -215,12 +225,14 @@ const onDepositSaved = async ({ orderIds, receivedDate, applied }: { orderIds: s
     }
     // ช่องอื่นที่แก้ค้างไว้ต้องยังอยู่ เปลี่ยนเฉพาะก้อนที่เพิ่งแก้
     order.value = latest;
+    const wasUntouched = payments.isUntouched();
     for (const row of payments.rows.value) {
       const payment = latest.payments?.find((item) => item.id === row.id);
       if (!payment || !row.depositId || payment.bank_deposit_id !== row.depositId) continue;
       const fresh = rowFromPayment(payment);
       Object.assign(row, { accountId: fresh.accountId, savedAccount: fresh.savedAccount, date: fresh.date, fee: fresh.fee });
     }
+    if (wasUntouched) payments.markUntouched();
     loadDeposits(latest);
   } catch (error) {
     // บันทึกทั้งก้อนสำเร็จแล้ว แต่กล่องนี้ยังถือข้อมูลเก่า
@@ -233,6 +245,12 @@ const onDepositSaved = async ({ orderIds, receivedDate, applied }: { orderIds: s
 
 <template>
   <UiDialog :model-value="isOpen" :title="isUploadStep ? 'บันทึกข้อมูลรับเงินแล้ว' : 'ข้อมูลรับเงิน'" form :busy="isSaving || upload.status.value === 'uploading'" @close="close" @closed="onClosed" @submit="save">
+    <template v-if="summaryText" #head>
+      <div class="copy">
+        <UiButton variant="ghost" size="sm" icon="mdi-content-copy" :disabled="hasUnsavedChanges || isSaving" :aria-describedby="hasUnsavedChanges ? 'copy-hint' : undefined" @click="copySummary(summaryText)">คัดลอกสรุปให้ลูกค้า</UiButton>
+        <span v-if="hasUnsavedChanges" id="copy-hint" class="rbc-hint">บันทึกก่อนแล้วจึงคัดลอก</span>
+      </div>
+    </template>
     <SlipUploadStatus v-if="isUploadStep" :upload="upload" text="บันทึกข้อมูลรับเงินแล้ว" />
     <div v-else-if="order" ref="panel" class="rbc-stack">
       <ProductStrip :product="order.product_snapshot ?? {}"> · ขาย {{ formatDateShort(order.sold_at, "ไม่มีวันที่") }} · <b>{{ formatMoney(price) }} บาท</b></ProductStrip>
@@ -259,3 +277,14 @@ const onDepositSaved = async ({ orderIds, receivedDate, applied }: { orderIds: s
   </UiDialog>
   <DepositDialog ref="depositDialog" :bank-accounts="bankAccounts" @saved="onDepositSaved" @reload="reload" />
 </template>
+
+<style scoped>
+.copy { position: relative; margin-left: auto; }
+/* อยู่ใต้ปุ่มโดยไม่ดันเนื้อหา กล่องจะได้ไม่ขยับระหว่างพิมพ์ */
+.copy .rbc-hint { position: absolute; top: 100%; right: 0; margin-top: -4px; font-size: 12px; line-height: 1.3; white-space: nowrap; }
+@media (max-width: 420px) {
+  /* ปุ่มขึ้นสองบรรทัด ชื่อกล่องจะได้อยู่บรรทัดเดียว */
+  .copy { flex: 0 1 132px; }
+  .copy .rbc-btn { white-space: normal; text-align: left; line-height: 1.25; }
+}
+</style>

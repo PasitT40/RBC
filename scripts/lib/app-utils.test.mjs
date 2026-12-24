@@ -13,6 +13,7 @@ const sales = await import("../../app/utils/salesPeriod.ts");
 const state = await import("../../app/utils/productState.ts");
 const { buildPostText, buildProductUrl } = await import("../../app/utils/postText.ts");
 const draft = await import("../../app/utils/productDraft.ts");
+const { buildSaleSummary } = await import("../../app/utils/saleSummary.ts");
 const { toCsv } = await import("../../app/utils/csv.ts");
 
 const at = (y, m, d, h = 12) => new Date(y, m - 1, d, h);
@@ -110,4 +111,27 @@ test("a CSV cell is never run as a formula, and numbers stay numbers", () => {
   for (const text of ["=1+1", "+66812345678", "-cmd", "@SUM(A1)", "\t=1", "\r=1", "-1+2", "--1"]) assert.equal(toCsv([[text]]), `"'${text}"`);
   for (const value of ["-500", "-500.25", "-", "", "1000", "กล้อง =1", "24/12/2026", -500, 0.5, -1e-7]) assert.equal(toCsv([[value]]), `"${value}"`);
   assert.equal(toCsv([['=HYPERLINK("x")', "-500"], ["a", 1]]), `"'=HYPERLINK(""x"")","-500"\n"a","1"`);
+});
+
+const sale = (payments, over = {}) => buildSaleSummary({ name: "Canon  EOS R5\n#1", sku: "RBC-000001", price: 25000, soldAt: at(2026, 12, 24), payments, ...over });
+const part = (method, amount, received_date = "2026-12-24") => ({ method, amount, received_date });
+const moneyLines = (text) => text.split("\n").slice(5, -1);
+
+test("the summary for the customer has only the agreed lines", () => {
+  assert.equal(sale([part("TRANSFER", 25000)]), ["สรุปการซื้อ RB Camera", "สินค้า: Canon EOS R5 #1", "รหัส: RBC-000001", "ราคา: 25,000 บาท", "วันที่ขาย: 24 ธ.ค. 69", "ชำระแล้ว: 25,000 บาท (ครบแล้ว)", "ขอบคุณที่อุดหนุน RB Camera"].join("\n"));
+  assert.deepEqual(moneyLines(sale([part("TRANSFER", 5000), part("COD", 20000, null)])), ["ชำระแล้ว: 5,000 บาท", "เก็บปลายทาง: 20,000 บาท"]);
+  assert.deepEqual(moneyLines(sale([part("TRANSFER", 5000.5), part("TRANSFER", 19999.5, null)])), ["ชำระแล้ว: 5,000.5 บาท", "ยอดที่เหลือ: 19,999.5 บาท"]);
+  // The customer has paid by card even though the bank has not settled.
+  assert.deepEqual(moneyLines(sale([part("CREDIT_CARD", 24000, null), part("CASH", 1000)])), ["ชำระแล้ว: 25,000 บาท (ครบแล้ว)"]);
+  assert.deepEqual(moneyLines(sale([part("COD", 25000, null)])), ["เก็บปลายทาง: 25,000 บาท"]);
+  assert.deepEqual(moneyLines(sale([part("COD", 25000)])), ["ชำระแล้ว: 25,000 บาท (ครบแล้ว)"]);
+  assert.deepEqual(moneyLines(sale(undefined)), []);
+  assert.doesNotMatch(sale([], { sku: " " }), /รหัส/);
+  assert.equal(sale([], { price: 0 }), "");
+});
+
+test("the summary never carries private fields", () => {
+  const secret = { fee: 987, account_id: "ACC", account: { name: "บัญชีลับ", last4: "4821" }, slip_path: "payment_slips/x", id: "PAY" };
+  const text = sale([{ ...part("CREDIT_CARD", 25000), ...secret }], { cost_price: 18000, profit: 7000, customer_name: "คุณต้น", reservation: "r1" });
+  assert.doesNotMatch(text, /987|ACC|ลับ|4821|slips|PAY|18,?000|7,?000|คุณต้น|r1|บัตร|ใบเสร็จ/);
 });

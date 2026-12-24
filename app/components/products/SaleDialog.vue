@@ -8,6 +8,7 @@ import type { ReservationRecords } from "~/composables/useReservationRecords";
 import { parsePriceInput } from "~/utils/productForm";
 import { formatDateShort, formatMoney, formatSigned } from "~/utils/format";
 import { buildDepositRows, matchSavedSale, newPaymentRow, summarizeSavedPayments } from "~/utils/paymentForm";
+import { buildSaleSummary } from "~/utils/saleSummary";
 import { PAYMENT_METHOD_LABELS, toSatang } from "~/utils/payments";
 import { toDateKey, toLocalDate } from "~/utils/salesPeriod";
 
@@ -21,6 +22,7 @@ const { confirmSale, getOrder } = useOrdersFirestore();
 const { releaseReservation } = useReservationsFirestore();
 const toast = useAppToast();
 const { warnFailed } = useReservationCleanupRetry();
+const { copy: copySummary } = useSaleSummaryCopy();
 
 const product = ref<ProductRecord | null>(null);
 const isOpen = ref(false);
@@ -219,13 +221,16 @@ const save = async () => {
     savedText.value = summary ? `บันทึกการขายแล้ว · ${summary}` : "บันทึกการขายแล้ว";
     if (!isCleanupFailed) props.reservations.remove(reservationId);
 
+    const summaryText = buildSaleSummary({ name: item.name, sku: item.sku, price: sale.price, soldAt: sale.soldAt, payments: received });
+    const copyAction = summaryText ? { label: "คัดลอกสรุป", run: () => { void copySummary(summaryText, "คัดลอกสรุป"); } } : undefined;
+
     /** isSlipSaved: undefined = ไม่ได้แนบสลิป */
     const finish = (isSlipSaved?: boolean) => {
       isOpen.value = false;
       if (isCleanupFailed) warnFailed("บันทึกการขายแล้ว", reservationId!);
       if (sale.note) toast.warning(isSlipSaved === false ? `${sale.note} · สลิปแนบทีหลังได้ที่หน้ารายงาน` : sale.note);
-      else if (isSlipSaved === false) toast.success("บันทึกการขายแล้ว ยังไม่มีสลิป แนบทีหลังได้ที่หน้ารายงาน");
-      else if (!isCleanupFailed) toast.success(`${savedText.value}${isSlipSaved ? " · แนบสลิปแล้ว" : ""}`);
+      else if (isSlipSaved === false) toast.success("บันทึกการขายแล้ว ยังไม่มีสลิป แนบทีหลังได้ที่หน้ารายงาน", copyAction);
+      else if (!isCleanupFailed) toast.success(`${savedText.value}${isSlipSaved ? " · แนบสลิปแล้ว" : ""}`, copyAction);
     };
     if (!slips.length) {
       finish();

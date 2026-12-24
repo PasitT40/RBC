@@ -237,6 +237,7 @@ Payment semantics:
 - payments stay on a cancelled order; totals leave them out and report them separately
 - slips stay with a cancelled order too; they can be removed there, but not added. The report lists cancelled orders with `status == "CANCELLED"` alone (no composite index) and drops those without payments in the browser, so a slip on money that never arrived is found too
 - an open form is saved only on top of the `payments_rev` it was filled from. After its own shared-deposit correction it takes over the new number only when that is exactly one higher
+- the text copied for a customer (`app/utils/saleSummary.ts`) names each field it uses; cost, profit, fee, account, slip and reservation details never go into it
 
 ### bank_accounts
 `bank_accounts/{accountId}` (owner only, id made once per dialog so that a retry does not add a second account)
