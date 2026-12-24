@@ -56,9 +56,9 @@ Storage bucket selection now follows the Firestore database id explicitly:
 - `NUXT_PUBLIC_FIREBASE_STORAGE_BUCKET` remains as a backward-compatible fallback for any other database id
 
 Public API environment split:
-- `publicApi` is the stable production alias behind Hosting `/api/**`
+- `publicApi` is the stable production alias behind `/api/**` on the `backoffice-prod` site
 - `publicApiProd` is pinned to Firestore `ratchaburi-camera-prod`
-- `publicApiDev` is pinned to Firestore `ratchaburi-camera-dev`
+- `publicApiDev` is pinned to Firestore `ratchaburi-camera-dev` and serves `/api/**` on the `backoffice` (dev) site
 - use `GET /api/health` on each surface to confirm which Firestore database is active before pointing a public frontend at it
 
 Recommended rollout for this repository:

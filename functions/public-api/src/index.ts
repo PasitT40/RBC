@@ -199,5 +199,5 @@ const prodDb = getDbForDatabase(DATABASE_IDS.prod);
 export const publicApiDev = createPublicApiHandler("dev", devDb);
 export const publicApiProd = createPublicApiHandler("prod", prodDb);
 
-// Keep the existing hosting rewrite stable. The hosted /api/** surface remains production.
+// Production Hosting (backoffice-prod) rewrites /api/** here. The dev site uses publicApiDev.
 export const publicApi = publicApiProd;

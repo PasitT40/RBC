@@ -92,15 +92,17 @@ The public catalog API is intentionally split into separate Cloud Functions so
 dev and prod no longer depend on a shared runtime `FIRESTORE_DATABASE_ID`.
 
 - `publicApi`
-  - stable production alias used by the current Hosting rewrite on `/api/**`
+  - stable production alias used by the `backoffice-prod` Hosting rewrite on `/api/**`
 - `publicApiProd`
   - pinned to Firestore database `ratchaburi-camera-prod`
 - `publicApiDev`
   - pinned to Firestore database `ratchaburi-camera-dev`
+  - used by the `backoffice` (dev) Hosting rewrite on `/api/**`
 
 Recommended verification after deploy:
 
 ```bash
+curl https://backoffice.rbcamera2hand.com/api/health
 curl https://ratchaburi-camera.web.app/api/health
 ```
 
@@ -111,7 +113,8 @@ curl "https://asia-southeast1-ratchaburi-camera.cloudfunctions.net/publicApiDev/
 ```
 
 Expected result:
-- production Hosting `/api/**` returns `database_id = ratchaburi-camera-prod`
+- `backoffice.rbcamera2hand.com` (production) returns `database_id = ratchaburi-camera-prod`
+- `ratchaburi-camera.web.app` (dev site) returns `database_id = ratchaburi-camera-dev`
 - direct `publicApiDev` function returns `database_id = ratchaburi-camera-dev`
 
 ## Production smoke test

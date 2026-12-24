@@ -27,11 +27,12 @@ This package now exports separate Functions v2 HTTP entrypoints per environment:
 
 - `publicApi`
   - legacy stable alias for production
-  - used by the current Firebase Hosting rewrite on `/api/**`
+  - used by the `backoffice-prod` Hosting rewrite on `/api/**`
 - `publicApiProd`
   - pinned to Firestore database `ratchaburi-camera-prod`
 - `publicApiDev`
   - pinned to Firestore database `ratchaburi-camera-dev`
+  - used by the `backoffice` (dev) Hosting rewrite on `/api/**`
 
 The database binding is explicit in code and no longer depends on a single shared
 runtime `FIRESTORE_DATABASE_ID` value during deploy.

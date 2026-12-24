@@ -40,7 +40,7 @@
         {
           "source": "/api/**",
           "function": {
-            "functionId": "publicApi",
+            "functionId": "publicApiDev",
             "region": "asia-southeast1"
           }
         },
