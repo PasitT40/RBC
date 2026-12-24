@@ -4,17 +4,35 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { registerHooks } from "node:module";
 
-const fakeUrl = new URL("./fake-firestore.mjs", import.meta.url).href;
+const fakes = new Map([
+  ["firebase/firestore", new URL("./fake-firestore.mjs", import.meta.url).href],
+  ["firebase/storage", new URL("./fake-storage.mjs", import.meta.url).href],
+]);
 registerHooks({
   resolve: (specifier, context, next) => {
-    if (specifier === "firebase/firestore") return { url: fakeUrl, shortCircuit: true };
+    if (fakes.has(specifier)) return { url: fakes.get(specifier), shortCircuit: true };
     return next(/^\.\.?\//.test(specifier) && !/\.\w+$/.test(specifier) ? `${specifier}.ts` : specifier, context);
   },
 });
-globalThis.useNuxtApp = () => ({ $db: {} });
+globalThis.useNuxtApp = () => ({ $db: {}, $storage: {} });
 globalThis.useGlobalLoading = () => ({ track: (task) => task() });
 
+// The browser image steps: a file named "broken" cannot be decoded.
+globalThis.FileReader = class { readAsDataURL(file) { this.onload({ target: { result: file.name } }); } };
+globalThis.Image = class {
+  width = 3000;
+  height = 6000;
+  set src(name) { queueMicrotask(() => (name.startsWith("broken") ? this.onerror(new Error("decode")) : this.onload())); }
+};
+globalThis.document = {
+  createElement: () => ({
+    getContext: () => ({ fillRect() {}, drawImage() {} }),
+    toBlob(done, type) { done(new Blob([`${this.width}x${this.height}`], { type })); },
+  }),
+};
+
 const db = await import("./fake-firestore.mjs");
+const files = await import("./fake-storage.mjs");
 const pay = await import("../../app/utils/payments.ts");
 const { useOrdersFirestore } = await import("../../app/composables/useOrdersFirestore.ts");
 const { useBankAccountsFirestore } = await import("../../app/composables/useBankAccountsFirestore.ts");
@@ -202,7 +220,7 @@ const deposit = (ids, over = {}) => ({
   targets: ids.map((id) => ({ orderId: `o-${id}`, expectedRev: 1, paymentIds: ["p1"] })), ...over,
 });
 
-beforeEach(() => db.reset());
+beforeEach(() => { db.reset(); files.reset(); });
 
 test("a sale without payments writes exactly the document it always did", async () => {
   newProduct("a");
@@ -389,4 +407,128 @@ test("bank accounts are checked, and bank and holder type cannot change", async 
     await assert.rejects(bankAccounts.createBankAccount({ ...account(over), is_active: true, order: 0 }), /Invalid bank account/);
   }
   await assert.rejects(bankAccounts.updateBankAccount("gone", { is_active: true }), /Bank account not found/);
+});
+
+/* ---------- payment slips ---------- */
+
+const slip = (name = "somchai 0812345678.png") => new File(["raw"], name, { type: "image/png" });
+const slipPaths = (id) => db.read(`orders/o-${id}`).payments.map((payment) => payment.slip_path);
+const stored = () => [...files.files.keys()].sort();
+const saveSlips = (id, expectedRev, slips) => orders.savePaymentSlips({ orderId: `o-${id}`, expectedRev, slips });
+
+test("a slip is stored as a private path, without the original name or a public link", async () => {
+  newProduct("a");
+  await sell("a", [row()]);
+  const before = dump();
+  const fields = await saveSlips("a", 1, [{ paymentId: "p1", file: slip() }]);
+  const [path] = slipPaths("a");
+  assert.match(path, /^payment_slips\/o-a\/\d+_[0-9a-f-]{36}\.jpg$/);
+  assert.deepEqual([fields.payments_rev, fields.payments[0].slip_path], [2, path]);
+  const { file, metadata } = files.files.get(path);
+  assert.deepEqual([file.type, metadata.contentType, await file.text()], ["image/jpeg", "image/jpeg", "1200x2400"]);
+  assert.equal(await orders.readPaymentSlip(path), file);
+  const after = dump();
+  assert.doesNotMatch(JSON.stringify(after), /somchai|0812345678|https?:|token/);
+  for (const doc of [before, after]) for (const key of PAYMENT_KEYS) delete doc["orders/o-a"][key];
+  assert.deepEqual(after, before);
+});
+
+test("a failed upload leaves the finished sale alone, and the slip can be added later", async () => {
+  newProduct("a");
+  await sell("a", [row({ amount: 400 }), row({ id: "p2", amount: 600 })]);
+  const before = dump();
+  const both = [{ paymentId: "p1", file: slip() }, { paymentId: "p2", file: slip() }];
+  files.fail.upload = (count) => count === 2;
+  await assert.rejects(saveSlips("a", 1, both), /upload failed/);
+  assert.deepEqual([dump(), stored()], [before, []]);
+  files.fail.upload = null;
+  await assert.rejects(saveSlips("a", 1, [{ paymentId: "p1", file: slip("broken.heic") }]), /cannot be read/);
+  await saveSlips("a", 1, both);
+  assert.deepEqual(slipPaths("a").sort(), stored());
+});
+
+test("replacing and removing a slip deletes the old file", async () => {
+  newProduct("a");
+  await sell("a", [row()]);
+  await saveSlips("a", 1, [{ paymentId: "p1", file: slip() }]);
+  const [first] = slipPaths("a");
+  await saveSlips("a", 2, [{ paymentId: "p1", file: slip() }]);
+  assert.notEqual(slipPaths("a")[0], first);
+  assert.deepEqual(stored(), slipPaths("a"));
+  await saveSlips("a", 3, [{ paymentId: "p1", file: null }]);
+  assert.deepEqual([slipPaths("a"), stored()], [[null], []]);
+});
+
+test("a slip from an outdated screen is refused and its upload is removed", async () => {
+  newProduct("a");
+  await sell("a", [row()]);
+  await saveSlips("a", 1, [{ paymentId: "p1", file: slip() }]);
+  const kept = slipPaths("a");
+  await assert.rejects(saveSlips("a", 1, [{ paymentId: "p1", file: slip() }]), /Payments have changed/);
+  await assert.rejects(saveSlips("a", 2, [{ paymentId: "gone", file: slip() }]), /Payments have changed/);
+  assert.deepEqual([slipPaths("a"), stored()], [kept, kept]);
+});
+
+test("a slip that was saved is never deleted when only the answer was lost", async () => {
+  newProduct("a");
+  await sell("a", [row()]);
+  db.hooks.afterCommit = () => { throw new Error("connection lost"); };
+  await assert.rejects(saveSlips("a", 1, [{ paymentId: "p1", file: slip() }]), /connection lost/);
+  assert.deepEqual(stored(), slipPaths("a"));
+  assert.equal(stored().length, 1);
+
+  // Offline afterwards: whether the order uses the file is unknown, so the file stays.
+  db.hooks.offline = true;
+  await assert.rejects(saveSlips("a", 1, [{ paymentId: "p1", file: slip() }]), /Payments have changed/);
+  assert.equal(stored().length, 2);
+});
+
+test("payment edits and deposits keep slips, and a removed payment takes its slip along", async () => {
+  newProduct("a");
+  await sell("a", [pending({ amount: 400 }), pending({ id: "p2", amount: 600 })]);
+  await saveSlips("a", 1, [{ paymentId: "p1", file: slip() }, { paymentId: "p2", file: slip() }]);
+  const [first, second] = slipPaths("a");
+  await orders.confirmBankDeposit(deposit([], { targets: [{ orderId: "o-a", expectedRev: 2, paymentIds: ["p1", "p2"] }] }));
+  assert.deepEqual(slipPaths("a"), [first, second]);
+  await orders.saveOrderPayments({ orderId: "o-a", expectedRev: 3, payments: [row({ slip_path: "payment_slips/other/forged.jpg" })] });
+  assert.deepEqual([slipPaths("a"), stored()], [[first], [first]]);
+});
+
+test("a cancelled sale keeps its slips: they can be removed, not added", async () => {
+  newProduct("a");
+  await sell("a", [row()]);
+  await saveSlips("a", 1, [{ paymentId: "p1", file: slip() }]);
+  await orders.undoSale("o-a");
+  assert.deepEqual(stored(), slipPaths("a"));
+  await assert.rejects(saveSlips("a", 2, [{ paymentId: "p1", file: slip() }]), /Order is not confirmed/);
+  assert.equal(stored().length, 1);
+  await saveSlips("a", 2, [{ paymentId: "p1", file: null }]);
+  assert.deepEqual([slipPaths("a"), stored(), db.read("orders/o-a").status], [[null], [], "CANCELLED"]);
+});
+
+test("old unused files of the same order are cleaned up, recent ones and other orders are not", async () => {
+  newProduct("a");
+  await sell("a", [row()]);
+  const old = `${Date.now() - 25 * 60 * 60 * 1000}_x.jpg`;
+  const recent = `payment_slips/o-a/${Date.now() - 60 * 1000}_x.jpg`;
+  for (const path of [`payment_slips/o-a/${old}`, recent, `payment_slips/o-b/${old}`]) files.files.set(path, {});
+  await saveSlips("a", 1, [{ paymentId: "p1", file: slip() }]);
+  assert.deepEqual(stored(), [...slipPaths("a"), recent, `payment_slips/o-b/${old}`].sort());
+});
+
+test("a failed delete does not fail a save that already went through", async () => {
+  newProduct("a");
+  await sell("a", [row()]);
+  await saveSlips("a", 1, [{ paymentId: "p1", file: slip() }]);
+  files.fail.delete = true;
+  assert.equal((await saveSlips("a", 2, [{ paymentId: "p1", file: null }])).payments[0].slip_path, null);
+  await orders.saveOrderPayments({ orderId: "o-a", expectedRev: 3, payments: [cash()] });
+});
+
+test("only slip paths can be opened, and products never get slip data", async () => {
+  await assert.rejects(async () => orders.readPaymentSlip("products/a/x.webp"), /Slip not found/);
+  newProduct("a");
+  await sell("a", [row()]);
+  await saveSlips("a", 1, [{ paymentId: "p1", file: slip() }]);
+  assert.doesNotMatch(JSON.stringify(db.read("products/a")), /slip/);
 });

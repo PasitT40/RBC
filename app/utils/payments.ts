@@ -115,6 +115,8 @@ const normalizePayment = (input: OrderPaymentInput, previous: OrderPayment | und
     account: accountId ? toAccountSnapshot(input.account!) : null,
     received_date: receivedDate,
     bank_deposit_id: isSameCredit ? previous.bank_deposit_id ?? null : null,
+    // เปลี่ยนสลิปได้ทาง savePaymentSlips เท่านั้น
+    slip_path: previous?.slip_path ?? null,
   };
 };
 
@@ -134,6 +136,9 @@ export const buildPaymentFields = (input: {
   if (rows.reduce((sum, row) => sum + toSatang(row.amount), 0) !== toSatang(soldPrice)) throw new Error("Payments do not match sold price");
   return derivePaymentFields(rows, rev);
 };
+
+export const listSlipPaths = (payments: OrderPayment[] | undefined): string[] =>
+  (payments ?? []).flatMap((payment) => (payment.slip_path ? [payment.slip_path] : []));
 
 /** แบ่งค่าธรรมเนียมทั้งก้อนตามสัดส่วนยอด ผลรวมเท่าเดิมทุกสตางค์และไม่เกินยอดของแต่ละรายการ */
 export const splitFee = (totalFee: number, amounts: number[]): number[] => {

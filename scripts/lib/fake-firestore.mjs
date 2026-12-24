@@ -5,9 +5,9 @@ const store = new Map();
 const versions = new Map();
 let nextId = 0;
 export const queries = [];
-export const hooks = { beforeCommit: null };
+export const hooks = { beforeCommit: null, afterCommit: null, offline: false };
 
-export const reset = () => { store.clear(); versions.clear(); queries.length = 0; hooks.beforeCommit = null; };
+export const reset = () => { store.clear(); versions.clear(); queries.length = 0; Object.assign(hooks, { beforeCommit: null, afterCommit: null, offline: false }); };
 export const seed = (path, data) => { store.set(path, structuredClone(data)); versions.set(path, (versions.get(path) ?? 0) + 1); };
 export const read = (path) => structuredClone(store.get(path));
 export const paths = () => [...store.keys()].sort();
@@ -37,6 +37,10 @@ const write = (ref, data, base) => {
 };
 
 export const getDoc = async (ref) => snapshot(ref);
+export const getDocFromServer = async (ref) => {
+  if (hooks.offline) throw new Error("unavailable");
+  return snapshot(ref);
+};
 export const setDoc = async (ref, data) => { assertDefined(data, ref.path); write(ref, data, {}); };
 
 export const where = (field, op, value) => ({ kind: "where", field, op, value });
@@ -84,6 +88,9 @@ export const runTransaction = async (_db, run) => {
     for (const { ref, data, base, isDelete } of writes) {
       if (isDelete) { store.delete(ref.path); versions.set(ref.path, (versions.get(ref.path) ?? 0) + 1); } else write(ref, data, base());
     }
+    const lost = hooks.afterCommit;
+    hooks.afterCommit = null;
+    await lost?.();
     return result;
   }
   throw new Error("Transaction contention");

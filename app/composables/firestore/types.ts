@@ -175,8 +175,10 @@ export type OrderPayment = {
   account: PaymentAccountSnapshot | null; // null exactly when account_id is null
   received_date: string | null; // YYYY-MM-DD, the shop's local day; null = not received yet
   bank_deposit_id: string | null; // same value = arrived as one bank credit; not a reservation deposit
+  // Storage path of the customer's slip, never a download URL: that link would work without login.
+  slip_path: string | null;
 };
-export type OrderPaymentInput = Omit<OrderPayment, "bank_deposit_id">;
+export type OrderPaymentInput = Omit<OrderPayment, "bank_deposit_id" | "slip_path">;
 
 /** Written together or not at all. An order without them has no payment details recorded. */
 export type OrderPaymentFields = {
@@ -190,6 +192,13 @@ export type SaveOrderPaymentsInput = {
   orderId: string;
   expectedRev: number; // order.payments_rev ?? 0 as shown to the user
   payments: OrderPaymentInput[];
+};
+
+export type SavePaymentSlipsInput = {
+  orderId: string;
+  expectedRev: number;
+  /** file = add or replace, null = remove */
+  slips: { paymentId: string; file: File | null }[];
 };
 
 export type ConfirmBankDepositInput = {

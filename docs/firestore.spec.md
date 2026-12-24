@@ -226,6 +226,7 @@ Payments (`payments[]`, at most 10 per order, adding up to `sold_price`):
 - account_id and account (a copy of the account's bank, name, last4, holder name and type): both `null` for cash, or when no account was chosen
 - received_date: `YYYY-MM-DD` shop local day, `null` while the money has not arrived; may be before `sold_at`
 - bank_deposit_id: the same value on every payment that arrived as one bank credit, across orders. Not a reservation deposit
+- slip_path: Storage path of the customer's slip (`payment_slips/{orderId}/{file}.jpg`), or `null`. Never a download URL
 
 Payment semantics:
 - an order without these fields has no payment details recorded; `[]` is a sale for 0 baht
@@ -234,6 +235,7 @@ Payment semantics:
 - cash is always received, with no account and no fee
 - payments never change `sold_price`, `profit`, `dashboard_stats`, `dashboard_brand_stats` or `stats_ledger`, and are never copied to `products`
 - payments stay on a cancelled order; totals leave them out and report them separately
+- slips stay with a cancelled order too; they can be removed there, but not added
 
 ### bank_accounts
 `bank_accounts/{autoId}` (owner only)
@@ -522,6 +524,19 @@ Steps:
 3. update only the payment fields and `updated_at`
 
 Changing the date or account of a payment takes it out of its shared bank deposit.
+
+A removed payment takes its slip file with it.
+
+### savePaymentSlips
+Runs after `confirmSale`, never inside it, so a failed upload cannot stop a sale.
+
+Steps:
+1. upload the new images; if one fails, delete the others and change nothing
+2. in a transaction: refuse if `payments_rev` differs, or if a slip is being added to a cancelled order; then update `slip_path`
+3. delete replaced and removed files
+4. delete files of the same order that no payment uses and that are older than 24 hours
+
+If step 2 fails, the new uploads are deleted only after the server confirms that the order does not use them.
 
 ### confirmBankDeposit
 Type:

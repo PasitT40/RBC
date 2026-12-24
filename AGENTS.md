@@ -13,6 +13,7 @@
 - Customer details of a reservation live only in `reservations/{id}` (owner only), never in `products` or `orders`
 - Payments live in `orders.payments` and bank accounts in `bank_accounts` (owner only); never copy either to `products`
 - Payments never change `sold_price`, profit, dashboard docs or stats_ledger
+- Payment slips: store the Storage path only, never call `getDownloadURL` for them
 - Payment edits compare `payments_rev`, not `updated_at`
 
 ## Required flows
@@ -21,4 +22,4 @@
 - setReserved / setActive (transaction)
 - confirmSale (transaction)
 - undoSale (transaction)
-- saveOrderPayments / confirmBankDeposit (transaction)
+- saveOrderPayments / savePaymentSlips / confirmBankDeposit (transaction)

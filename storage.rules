@@ -34,6 +34,17 @@ service firebase.storage {
       allow write: if isOwner();
     }
 
+    match /payment_slips/{orderId}/{fileName} {
+      // Customers' personal data: owner only, unlike the public image folders above.
+      // A file is never overwritten; a new slip gets a new name.
+      allow read, delete: if isOwner();
+      allow create: if isOwner()
+        && resource == null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType == 'image/jpeg';
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }

@@ -47,6 +47,9 @@ const KNOWN_ERRORS: Record<string, string> = {
   "Bank account not found": "ไม่พบบัญชีรับเงินนี้ รีเฟรชหน้าแล้วลองใหม่",
   "Invalid deposit selection": "กรุณาเลือกรายการที่เงินเข้าอย่างน้อย 1 รายการ",
   "Too many orders in one deposit": "ยืนยันเงินเข้าได้ครั้งละไม่เกิน 50 การขาย",
+  "Slip image cannot be read": "เปิดรูปสลิปนี้ไม่ได้ ใช้ไฟล์ JPG, PNG หรือ WebP",
+  "Slip image is too large": "รูปสลิปใหญ่เกิน 5 MB",
+  "Slip not found": "ไม่พบรูปสลิปนี้",
   "Payment period is too long": "เลือกช่วงเวลาได้ไม่เกิน 12 เดือน",
   "fromMonth must be <= toMonth": "เดือนเริ่มต้นต้องไม่อยู่หลังเดือนสิ้นสุด",
 };
@@ -54,6 +57,9 @@ const KNOWN_ERRORS: Record<string, string> = {
 const KNOWN_PATTERNS: Array<[RegExp, string]> = [
   [/must be in YYYY-MM format$/, "รูปแบบเดือนไม่ถูกต้อง"],
   [/^Unsupported product status/, "สถานะสินค้านี้ใช้กับการทำรายการนี้ไม่ได้"],
+  [/^storage\/object-not-found$/, "ไม่พบรูปสลิปนี้"],
+  [/^storage\/(unauthorized|unauthenticated)$/, "บัญชีนี้ไม่มีสิทธิ์เปิดหรือแก้ไฟล์นี้ ลองออกจากระบบแล้วเข้าใหม่"],
+  [/^storage\/retry-limit-exceeded$/, "เชื่อมต่ออินเทอร์เน็ตไม่ได้ กรุณาตรวจสอบสัญญาณแล้วลองใหม่"],
   [/Missing or insufficient permissions/i, "บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้ ลองออกจากระบบแล้วเข้าใหม่"],
   [/client is offline|network-request-failed|Failed to fetch|^(firestore\/)?unavailable$/i, "เชื่อมต่ออินเทอร์เน็ตไม่ได้ กรุณาตรวจสอบสัญญาณแล้วลองใหม่"],
 ];

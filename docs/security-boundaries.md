@@ -44,6 +44,12 @@ Expected write path:
 - [`storage.rules`](../storage.rules) restrict writes to users with Firebase Auth custom claim `backoffice_owner=true` and allow public reads only for product/category/brand media paths.
 - [`app/middleware/auth.global.ts`](../app/middleware/auth.global.ts) and [`app/composables/useOwnerAccess.ts`](../app/composables/useOwnerAccess.ts) enforce the same `owners/{uid}` allowlist in the browser before normal backoffice navigation continues.
 
+## Payment slips
+- Slips show customers' names and account details. They live in `payment_slips/{orderId}/` in Storage; only an account with the `backoffice_owner` claim can read, list, add or delete them.
+- Orders store the Storage path only. Never call `getDownloadURL` for a slip: that link works without login.
+- The backoffice opens slips with `readPaymentSlip` (`getBlob`). The bucket needs a CORS setting that allows `GET` from the backoffice origins, otherwise the browser blocks the image. CORS does not decide who may read a file; `storage.rules` does.
+- Slip paths and images must never reach `products` or the public API.
+
 ## Public catalog boundary
 - The current backoffice should not be treated as a public-read surface.
 - Public catalog reads should move through server routes or another controlled backend layer before any direct browser access is considered.

@@ -1,12 +1,13 @@
-import { Timestamp, collection, doc, getDocs, increment, limit, orderBy, query, runTransaction, serverTimestamp, startAfter, where, type QueryConstraint } from "firebase/firestore";
+import { Timestamp, collection, doc, getDocFromServer, getDocs, increment, limit, orderBy, query, runTransaction, serverTimestamp, startAfter, where, type QueryConstraint } from "firebase/firestore";
 import type {
   ConfirmBankDepositInput, ConfirmSaleInput, OrderPayment, OrderRecord, OrderStatus, PageCursor, PageResult, PaymentOrdersResult,
-  ProductRecord, ProductStatus, ReportPageInput, SaveOrderPaymentsInput,
+  ProductRecord, ProductStatus, ReportPageInput, SaveOrderPaymentsInput, SavePaymentSlipsInput,
 } from "./firestore/types";
+import { cleanupPaymentSlips, deletePaymentSlips, readPaymentSlip, uploadPaymentSlip } from "./firestore/media";
 import { assertSellableProduct, getProductStatus } from "./firestore/products";
 import { cleanupReservation } from "./firestore/reservations";
 import { globalRef, monthKey, normalizeDashboardPeriod } from "./firestore/utils";
-import { MAX_DEPOSIT_ORDERS, buildPaymentFields, derivePaymentFields, isPaymentDate, listMonths, splitFee, toAccountSnapshot } from "../utils/payments";
+import { MAX_DEPOSIT_ORDERS, buildPaymentFields, derivePaymentFields, isPaymentDate, listMonths, listSlipPaths, splitFee, toAccountSnapshot } from "../utils/payments";
 
 const MAX_RECEIVED_ORDERS = 5000;
 const MAX_PENDING_ORDERS = 1000;
@@ -15,7 +16,7 @@ const MAX_PENDING_ORDERS = 1000;
 const paymentError = (message: string, orderIds: string[]) => Object.assign(new Error(message), { orderIds });
 
 export function useOrdersFirestore() {
-  const { $db } = useNuxtApp() as { $db: any };
+  const { $db, $storage } = useNuxtApp() as { $db: any; $storage: any };
   const { track } = useGlobalLoading();
 
   const buildLedgerPayload = (type: "SALE_APPLIED" | "SALE_REVERTED", orderId: string, productId: string) => ({
@@ -297,21 +298,85 @@ export function useOrdersFirestore() {
   };
 
   // Payment edits compare payments_rev, not updated_at: a cost edit also changes updated_at.
-  const saveOrderPayments = (input: SaveOrderPaymentsInput) => runTransaction($db, async (tx) => {
-    const oRef = doc($db, "orders", input.orderId);
-    const oSnap = await tx.get(oRef);
-    if (!oSnap.exists()) throw new Error("Order not found");
-    const order = oSnap.data() as OrderRecord;
-    if (order.status !== "CONFIRMED") throw new Error("Order is not confirmed");
-    const rev = order.payments_rev ?? 0;
-    if (rev !== input.expectedRev) throw new Error("Payments have changed");
+  const saveOrderPayments = async (input: SaveOrderPaymentsInput) => {
+    const { fields, previousSlips } = await runTransaction($db, async (tx) => {
+      const oRef = doc($db, "orders", input.orderId);
+      const oSnap = await tx.get(oRef);
+      if (!oSnap.exists()) throw new Error("Order not found");
+      const order = oSnap.data() as OrderRecord;
+      if (order.status !== "CONFIRMED") throw new Error("Order is not confirmed");
+      const rev = order.payments_rev ?? 0;
+      if (rev !== input.expectedRev) throw new Error("Payments have changed");
 
-    const fields = buildPaymentFields({
-      payments: input.payments, soldPrice: Number(order.sold_price ?? 0), rev: rev + 1, previous: order.payments,
+      const next = buildPaymentFields({
+        payments: input.payments, soldPrice: Number(order.sold_price ?? 0), rev: rev + 1, previous: order.payments,
+      });
+      tx.update(oRef, { ...next, updated_at: serverTimestamp() });
+      return { fields: next, previousSlips: listSlipPaths(order.payments) };
     });
-    tx.update(oRef, { ...fields, updated_at: serverTimestamp() });
+    // A removed payment takes its slip with it.
+    const kept = listSlipPaths(fields.payments);
+    await deletePaymentSlips($storage, previousSlips.filter((path) => !kept.includes(path)));
     return fields;
-  });
+  };
+
+  /** Deletes new uploads after a failed save, unless the order turns out to use them after all. */
+  const discardUploads = async (orderId: string, paths: string[]) => {
+    try {
+      const snap = await getDocFromServer(doc($db, "orders", orderId));
+      const used = snap.exists() ? listSlipPaths((snap.data() as OrderRecord).payments) : [];
+      await deletePaymentSlips($storage, paths.filter((path) => !used.includes(path)));
+    } catch (error) {
+      // Not known whether the save went through: a leftover file is better than a lost slip.
+      console.warn("Kept uploaded payment slips after a failed save:", error);
+    }
+  };
+
+  /**
+   * Adds, replaces or removes slips of payments that are already saved. All slips change, or none.
+   * Runs after confirmSale, so a failed upload can never stop a sale.
+   * A cancelled sale keeps its slips; they can be removed, but no new one can be added.
+   */
+  const savePaymentSlips = async ({ orderId, expectedRev, slips }: SavePaymentSlipsInput) => {
+    if (!orderId || !slips.length || new Set(slips.map((slip) => slip.paymentId)).size !== slips.length) throw new Error("Invalid payment id");
+
+    const uploads = await Promise.allSettled(slips.map(({ file }) => (file ? uploadPaymentSlip($storage, orderId, file) : null)));
+    const uploaded = uploads.flatMap((upload) => (upload.status === "fulfilled" && upload.value ? [upload.value] : []));
+    const failure = uploads.find((upload) => upload.status === "rejected");
+    if (failure) {
+      await deletePaymentSlips($storage, uploaded);
+      throw failure.reason;
+    }
+    const pathByPayment = new Map(slips.map(({ paymentId }, index) => {
+      const upload = uploads[index]!;
+      return [paymentId, upload.status === "fulfilled" ? upload.value : null];
+    }));
+
+    const save = () => runTransaction($db, async (tx) => {
+      const oRef = doc($db, "orders", orderId);
+      const oSnap = await tx.get(oRef);
+      if (!oSnap.exists()) throw new Error("Order not found");
+      const order = oSnap.data() as OrderRecord;
+      if (order.status !== "CONFIRMED" && uploaded.length) throw new Error("Order is not confirmed");
+      const rev = order.payments_rev ?? 0;
+      const current = order.payments ?? [];
+      if (rev !== expectedRev || slips.some(({ paymentId }) => !current.some(({ id }) => id === paymentId))) throw new Error("Payments have changed");
+
+      const next = derivePaymentFields(current.map((payment) => (pathByPayment.has(payment.id)
+        ? { ...payment, slip_path: pathByPayment.get(payment.id) ?? null }
+        : payment)), rev + 1);
+      tx.update(oRef, { ...next, updated_at: serverTimestamp() });
+      return { fields: next, replaced: listSlipPaths(current.filter((payment) => pathByPayment.has(payment.id))) };
+    });
+
+    const { fields, replaced } = await save().catch(async (error) => {
+      await discardUploads(orderId, uploaded);
+      throw error;
+    });
+    await deletePaymentSlips($storage, replaced);
+    await cleanupPaymentSlips($storage, orderId, listSlipPaths(fields.payments));
+    return fields;
+  };
 
   /** Marks payments of many sales as one bank credit, or corrects a saved one. All orders change, or none. */
   const confirmBankDeposit = async (input: ConfirmBankDepositInput) => {
@@ -373,6 +438,9 @@ export function useOrdersFirestore() {
       track(() => getReceivedPaymentOrders(fromMonth, toMonth), "กำลังโหลดเงินเข้าบัญชี...", { blocking: false }),
     getPendingPaymentOrders: () => track(getPendingPaymentOrders, "กำลังโหลดรายการรอเงินเข้า...", { blocking: false }),
     saveOrderPayments: (input: SaveOrderPaymentsInput) => track(() => saveOrderPayments(input), "กำลังบันทึกการรับเงิน..."),
+    // Not blocking: an upload on a weak connection can take minutes, and the sale is already saved.
+    savePaymentSlips: (input: SavePaymentSlipsInput) => track(() => savePaymentSlips(input), "กำลังบันทึกสลิป...", { blocking: false }),
+    readPaymentSlip: (path: string) => track(() => readPaymentSlip($storage, path), "กำลังเปิดสลิป...", { blocking: false }),
     confirmBankDeposit: (input: ConfirmBankDepositInput) => track(() => confirmBankDeposit(input), "กำลังยืนยันเงินเข้า..."),
     getReportPage: (input?: ReportPageInput) => track(() => getReportPage(input), "กำลังโหลดรายงาน...", { blocking: false }),
     confirmSale: (payload: ConfirmSaleInput) => track(() => confirmSale(payload), "กำลังบันทึกการขาย..."),
