@@ -523,7 +523,8 @@ Steps:
 2. validate the payments against the stored `sold_price`
 3. update only the payment fields and `updated_at`
 
-Changing the date or account of a payment takes it out of its shared bank deposit.
+Changing the date or account of a payment takes it out of its shared bank deposit. The input flag `leaves_deposit`
+does the same without changing either; it is never stored.
 
 A removed payment takes its slip file with it.
 
