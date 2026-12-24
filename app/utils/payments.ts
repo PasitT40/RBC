@@ -24,6 +24,22 @@ export const MAX_PAYMENT_MONTHS = 12;
 export const REPORTING_COUNT_ALONE = 3000;
 export const REPORTING_COUNT_WITH_AMOUNT = 400;
 export const REPORTING_AMOUNT_WITH_COUNT = 2_000_000;
+/** เตือนล่วงหน้าเมื่อถึงสัดส่วนนี้ของเงื่อนไขใดเงื่อนไขหนึ่ง เป็นค่าที่ร้านเลือกเอง ไม่ได้มาจากกฎหมาย */
+export const REPORTING_NEAR_RATIO = 0.8;
+
+export type ReportingLevel = "empty" | "below" | "near" | "reached";
+const formatCount = (value: number) => value.toLocaleString("en-US");
+/**
+ * PROVISIONAL: every sentence about the reporting limits lives here and nowhere else.
+ * The figures have only been confirmed from a news article, not from the statute.
+ */
+export const REPORTING_COPY = {
+  isProvisional: true,
+  provisionalNote: "ตัวเลขเกณฑ์นี้อ้างอิงจากข่าว ยังไม่ได้ตรวจกับตัวบทกฎหมาย ใช้ดูคร่าว ๆ เท่านั้น",
+  rule: `ธนาคารส่งข้อมูลให้กรมสรรพากรเมื่อบัญชีของเจ้าของคนเดียวกันในธนาคารเดียวกัน มีเงินเข้าในหนึ่งปี ${formatCount(REPORTING_COUNT_ALONE)} ครั้งขึ้นไป หรือ ${formatCount(REPORTING_COUNT_WITH_AMOUNT)} ครั้งขึ้นไปและยอดรวม ${formatCount(REPORTING_AMOUNT_WITH_COUNT)} บาทขึ้นไป`,
+  disclaimer: "นับเฉพาะเงินจากการขายในระบบ ธนาคารนับเงินเข้าอื่นด้วย และไม่ใช่คำแนะนำด้านภาษี",
+  levels: { empty: "ยังไม่มีเงินเข้า", below: "ยังไม่ถึงเกณฑ์", near: "ใกล้ถึงเกณฑ์", reached: "ถึงเกณฑ์แล้ว" } satisfies Record<ReportingLevel, string>,
+};
 
 /* ---------- เงินและวันที่ ---------- */
 
@@ -104,7 +120,7 @@ const normalizePayment = (input: OrderPaymentInput, previous: OrderPayment | und
   if (input.method === "CASH" && (accountId || fee || !receivedDate)) throw new Error("Invalid cash payment");
 
   // ย้ายวันหรือบัญชีแล้วไม่ใช่เงินก้อนเดิมอีกต่อไป และผู้เรียกกำหนดก้อนเองไม่ได้
-  const isSameCredit = input.method !== "CASH" && receivedDate !== null
+  const isSameCredit = !input.leaves_deposit && input.method !== "CASH" && receivedDate !== null
     && previous?.received_date === receivedDate && previous.account_id === accountId;
   return {
     id: input.id,
@@ -254,7 +270,19 @@ export const checkReportingLimits = (count: number, amount: number) => {
   return { reachesCountAlone, reachesCountAndAmount, isReached: reachesCountAlone || reachesCountAndAmount };
 };
 
+export const getReportingLevel = (count: number, amount: number): ReportingLevel => {
+  if (!count) return "empty";
+  if (checkReportingLimits(count, amount).isReached) return "reached";
+  const isNear = count >= REPORTING_COUNT_ALONE * REPORTING_NEAR_RATIO
+    || (count >= REPORTING_COUNT_WITH_AMOUNT * REPORTING_NEAR_RATIO && amount >= REPORTING_AMOUNT_WITH_COUNT * REPORTING_NEAR_RATIO);
+  return isNear ? "near" : "below";
+};
+
 const cleanHolder = (name: string) => name.normalize("NFC").trim().replace(/\s+/g, " ");
+
+/** บัญชีที่คีย์เดียวกันนับรวมกันในสรุปรายปี ธนาคารอื่น ๆ ไม่รู้ว่าเป็นที่เดียวกันหรือไม่ จึงแยกทุกบัญชี */
+export const getReportingKey = (account: PaymentAccountSnapshot, accountId: string) =>
+  `${account.bank === "OTHER" ? `OTHER:${accountId}` : account.bank}|${account.holder_type}|${cleanHolder(account.holder_name).toLowerCase()}`;
 
 /**
  * เทียบเกณฑ์รายงานของธนาคาร รายปี ต่อธนาคารและเจ้าของบัญชี
@@ -266,8 +294,7 @@ export const summarizeReporting = (orders: PaymentOrder[], year: number, account
   for (const credit of listBankCredits(orders, range)) {
     const account = findAccount(accounts, credit.account_id, credit.members[0]?.payment.account ?? null);
     if (!credit.account_id || !account || !credit.members.length) continue;
-    const bankKey = account.bank === "OTHER" ? `OTHER:${credit.account_id}` : account.bank;
-    const key = `${bankKey}|${account.holder_type}|${cleanHolder(account.holder_name).toLowerCase()}`;
+    const key = getReportingKey(account, credit.account_id);
     const group = groups.get(key) ?? { account, accountIds: new Set<string>(), count: 0, satang: 0 };
     const payments = toPayments(credit.members);
     const cards = payments.filter((payment) => payment.method === "CREDIT_CARD");
@@ -279,7 +306,8 @@ export const summarizeReporting = (orders: PaymentOrder[], year: number, account
   }
   const { unassigned, cancelled } = summarizeAccounts(orders, range, accounts);
   return {
-    groups: [...groups.values()].map(({ account, accountIds, count, satang }) => ({
+    groups: [...groups].map(([key, { account, accountIds, count, satang }]) => ({
+      key,
       bank: account.bank,
       holder_type: account.holder_type,
       holder_name: cleanHolder(account.holder_name),

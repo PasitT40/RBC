@@ -85,6 +85,13 @@ export function useOrdersFirestore() {
     };
   };
 
+  /** Always from the server: used to pick up an edit made on another device. */
+  const getOrder = async (orderId: string): Promise<OrderRecord> => {
+    const snap = await getDocFromServer(doc($db, "orders", orderId));
+    if (!snap.exists()) throw new Error("Order not found");
+    return { id: snap.id, ...snap.data() } as OrderRecord;
+  };
+
   const confirmSale = async (payload: ConfirmSaleInput) => {
     const orderId = payload.idempotencyKey || undefined;
     const orderRef = orderId ? doc($db, "orders", orderId) : doc(collection($db, "orders"));
@@ -434,6 +441,7 @@ export function useOrdersFirestore() {
   };
 
   return {
+    getOrder: (orderId: string) => track(() => getOrder(orderId), "กำลังโหลดข้อมูลรับเงิน...", { blocking: false }),
     getReceivedPaymentOrders: (fromMonth: string, toMonth: string) =>
       track(() => getReceivedPaymentOrders(fromMonth, toMonth), "กำลังโหลดเงินเข้าบัญชี...", { blocking: false }),
     getPendingPaymentOrders: () => track(getPendingPaymentOrders, "กำลังโหลดรายการรอเงินเข้า...", { blocking: false }),

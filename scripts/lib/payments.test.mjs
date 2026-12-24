@@ -532,3 +532,119 @@ test("only slip paths can be opened, and products never get slip data", async ()
   await saveSlips("a", 1, [{ paymentId: "p1", file: slip() }]);
   assert.doesNotMatch(JSON.stringify(db.read("products/a")), /slip/);
 });
+
+/* ---------- payment form ---------- */
+
+const form = await import("../../app/utils/paymentForm.ts");
+const record = (id, over = {}) => ({ id, ...account(), is_active: true, order: 0, ...over });
+const formErrors = (rows, price, over = {}) => form.validatePayments(rows, price, { baseDate: TODAY, today: TODAY, ...over });
+
+test("a payment can leave its deposit without moving the date, and the flag is not stored", () => {
+  const previous = [{ ...row(), bank_deposit_id: "D", slip_path: "payment_slips/o/1.jpg" }];
+  const [payment] = build([row({ leaves_deposit: true })], 1000, { previous }).payments;
+  assert.equal(payment.bank_deposit_id, null);
+  assert.equal(payment.slip_path, "payment_slips/o/1.jpg");
+  assert.equal("leaves_deposit" in payment, false);
+});
+
+test("the reporting level warns at 80% of either condition", () => {
+  assert.equal(pay.getReportingLevel(0, 0), "empty");
+  assert.equal(pay.getReportingLevel(319, 1_990_000), "below");
+  assert.equal(pay.getReportingLevel(320, 1_599_999), "below");
+  assert.equal(pay.getReportingLevel(320, 1_600_000), "near");
+  assert.equal(pay.getReportingLevel(2400, 0), "near");
+  assert.equal(pay.getReportingLevel(399, 5_000_000), "near");
+  assert.equal(pay.getReportingLevel(400, 2_000_000), "reached");
+  assert.equal(pay.getReportingLevel(3000, 1), "reached");
+  assert.ok(pay.REPORTING_COPY.isProvisional);
+  for (const figure of ["3,000", "400", "2,000,000"]) assert.ok(pay.REPORTING_COPY.rule.includes(figure));
+});
+
+test("a single payment follows the price and the last one takes the rest", () => {
+  const single = [form.newPaymentRow()];
+  assert.deepEqual(form.calcPayments(single, 24999.99), { amounts: [24999.99], total: 24999.99, difference: 0 });
+  assert.deepEqual(form.calcPayments(single, undefined), { amounts: [0], total: 0, difference: 0 });
+  const split = [form.newPaymentRow({ amount: "5,000" }), form.newPaymentRow({ method: "COD" })];
+  assert.deepEqual(form.calcPayments(split, 25000).amounts, [5000, 20000]);
+  assert.equal(split[1].isReceived, false);
+  assert.deepEqual(form.calcPayments([form.newPaymentRow({ amount: "0.1" }), form.newPaymentRow({ amount: "0.2" })], 0.3).difference, 0);
+  assert.equal(form.calcPayments([form.newPaymentRow({ amount: "23000" })], 25000).difference, 2000);
+  assert.equal(form.calcPayments([form.newPaymentRow({ amount: "26000" }), form.newPaymentRow()], 25000).difference, -1000);
+});
+
+test("the form explains each wrong field", () => {
+  const rows = [form.newPaymentRow({ id: "a", amount: "" }), form.newPaymentRow({ id: "b", date: "2026-12-25", fee: "abc" }), form.newPaymentRow({ id: "c", amount: "10", date: "", fee: "11" })];
+  const errors = formErrors(rows, 1000);
+  assert.equal(errors.isTotalWrong, false);
+  assert.match(errors.rows.a.amount, /ลบก้อนนี้ออก/);
+  assert.match(errors.rows.b.date, /ไม่เกินวันนี้/);
+  assert.match(errors.rows.b.fee, /เป็นตัวเลข/);
+  assert.match(errors.rows.c.date, /กรุณาเลือก/);
+  assert.match(errors.rows.c.fee, /ไม่เกินจำนวนเงิน/);
+  assert.equal(form.hasPaymentErrors(formErrors([form.newPaymentRow({ amount: "999" })], 1000)), true);
+  assert.equal(form.hasPaymentErrors(formErrors([form.newPaymentRow()], 1000)), false);
+  // The sale date field shows its own error, but an old sale without a date has no such field.
+  assert.equal(form.hasPaymentErrors(formErrors([form.newPaymentRow()], 1000, { baseDate: "", hasBaseDateField: true })), false);
+  assert.equal(form.hasPaymentErrors(formErrors([form.newPaymentRow()], 1000, { baseDate: "" })), true);
+});
+
+test("a reservation deposit is filled in only when the amount is usable", () => {
+  const rows = form.buildDepositRows(5000, 25000, "2026-12-10");
+  assert.deepEqual(rows.map(({ amount, date, tag, method }) => [amount, date, tag, method]), [["5000", "2026-12-10", "มัดจำ", "TRANSFER"], [null, null, "ส่วนที่เหลือ", "TRANSFER"]]);
+  assert.equal(form.buildDepositRows(5000, 25000, "")[0].date, "");
+  for (const deposit of [null, 0, -1, NaN, "5000", 25000, 30000]) assert.equal(form.buildDepositRows(deposit, 25000, "2026-12-10"), null);
+  assert.equal(form.buildDepositRows(5000, null, "2026-12-10"), null);
+});
+
+test("form rows become valid order payments, and labels are never stored", () => {
+  const accounts = [record("A"), record("B", { name: "รับ COD", last4: "2264" })];
+  const rows = [form.newPaymentRow({ amount: "5000", date: "2026-12-10", tag: "มัดจำ", isDateGuess: true }), form.newPaymentRow({ method: "COD", accountId: "B" }), form.newPaymentRow({ method: "CASH", amount: "100", accountId: "A", fee: "5" })];
+  const inputs = form.toPaymentInputs(rows, 25000, TODAY, accounts, (item) => item.accountId ?? "A");
+  const { payments } = build(inputs, 25000);
+  assert.deepEqual(payments.map(({ amount, account_id, received_date, fee }) => [amount, account_id, received_date, fee]),
+    [[5000, "A", "2026-12-10", 0], [19900, "B", null, 0], [100, null, TODAY, 0]]);
+  assert.deepEqual(Object.keys(payments[0]).sort(), ["account", "account_id", "amount", "bank_deposit_id", "fee", "id", "method", "received_date", "slip_path"]);
+  assert.deepEqual(form.toPaymentInputs([form.newPaymentRow()], 0, TODAY, accounts, () => "A"), []);
+  // An account that is not loaded cannot be saved, but the copy already on the payment can.
+  assert.equal(form.toPaymentInputs([form.newPaymentRow()], 10, TODAY, [], () => "A")[0].account_id, null);
+  const kept = form.rowFromPayment({ ...row(), bank_deposit_id: null, slip_path: null });
+  assert.deepEqual(form.toPaymentInputs([kept], 1000, TODAY, [], (item) => item.accountId)[0].account, account());
+});
+
+test("the default account is the last one used with that method", () => {
+  const accounts = [record("A"), record("B"), record("C", { is_active: false })];
+  assert.deepEqual(form.getDefaultAccount("TRANSFER", accounts, {}), { id: "A", isReplaced: false });
+  assert.deepEqual(form.getDefaultAccount("COD", accounts, { TRANSFER: "A", COD: "B" }), { id: "B", isReplaced: false });
+  assert.deepEqual(form.getDefaultAccount("COD", accounts, { TRANSFER: "B" }), { id: "B", isReplaced: false });
+  assert.deepEqual(form.getDefaultAccount("TRANSFER", accounts, { TRANSFER: "C" }), { id: "A", isReplaced: true });
+  assert.deepEqual(form.getDefaultAccount("TRANSFER", accounts, { TRANSFER: "gone" }), { id: "A", isReplaced: false });
+  assert.deepEqual(form.getDefaultAccount("TRANSFER", [], {}), { id: null, isReplaced: false });
+});
+
+test("payment summaries for the toast, the sales table and its CSV", () => {
+  const accounts = [record("A", { name: "ชื่อใหม่" })];
+  const describe = (payments) => form.describeOrderPayments({ payments }, accounts);
+  assert.equal(form.summarizeSavedPayments([row()]), "โอน · กสิกร ร้าน ••1234");
+  assert.equal(form.summarizeSavedPayments([row(), pending({ id: "p2", amount: 20000 })]), "แบ่ง 2 ก้อน · รอเงินเข้า 20,000 บาท");
+  assert.equal(form.summarizeSavedPayments([row({ account_id: null, account: null })]), "โอน · ยังไม่ระบุบัญชี");
+  assert.equal(form.summarizeSavedPayments([]), "");
+  assert.equal(describe([row()]).text, "โอน · ชื่อใหม่");
+  assert.deepEqual(describe([row({ slip_path: "x" }), pending({ id: "p2" }), cash({ id: "p3" })]).csv, ["โอน + COD + เงินสด", "ชื่อใหม่ ••1234", "รอเงินเข้า", "1/2"]);
+  assert.deepEqual(describe([cash()]).csv, ["เงินสด", "", "เข้าแล้ว", "ไม่มี"]);
+  assert.equal(describe(undefined).text, "ยังไม่ระบุ");
+});
+
+test("a blocked slip is not reported as a lost connection", () => {
+  const blocked = form.describeSlipReadError({ code: "storage/retry-limit-exceeded" }, true);
+  assert.doesNotMatch(blocked, /อินเทอร์เน็ต/);
+  assert.match(blocked, /ผู้ดูแลระบบ/);
+  assert.match(form.describeSlipReadError(new Error("timeout"), false), /ไม่ได้ต่ออินเทอร์เน็ต/);
+  assert.match(form.describeSlipReadError({ code: "storage/object-not-found" }, true), /ไม่พบ/);
+});
+
+test("getOrder reads the saved order and refuses a missing one", async () => {
+  db.reset();
+  db.seed("orders/one", { status: "CANCELLED", payments_rev: 3 });
+  assert.deepEqual(await orders.getOrder("one"), { id: "one", status: "CANCELLED", payments_rev: 3 });
+  await assert.rejects(orders.getOrder("none"), /Order not found/);
+});

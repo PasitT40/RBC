@@ -178,7 +178,10 @@ export type OrderPayment = {
   // Storage path of the customer's slip, never a download URL: that link would work without login.
   slip_path: string | null;
 };
-export type OrderPaymentInput = Omit<OrderPayment, "bank_deposit_id" | "slip_path">;
+export type OrderPaymentInput = Omit<OrderPayment, "bank_deposit_id" | "slip_path"> & {
+  /** true = this payment did not arrive with the rest of its bank deposit. Never stored. */
+  leaves_deposit?: boolean;
+};
 
 /** Written together or not at all. An order without them has no payment details recorded. */
 export type OrderPaymentFields = {
