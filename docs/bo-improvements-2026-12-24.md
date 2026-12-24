@@ -259,3 +259,30 @@
 **ก่อน deploy เว็บ dev:** ถ้าเครื่องไหนมี `.env` ของ RBC-Store ที่ใช้ `https://ratchaburi-camera.web.app` ให้เปลี่ยนเป็น `https://backoffice.rbcamera2hand.com/api` ไม่อย่างนั้น build นั้นจะได้สินค้า dev
 
 ถอยกลับ: revert commit แล้ว deploy hosting ของ dev ใหม่ ไม่มีข้อมูลเปลี่ยน
+
+## 11. ขึ้น dev และ production (24 ธ.ค. 2026)
+
+Deploy จาก `feat/bo-polish` ที่ `8f66e7e` ยังไม่ merge เข้า `main` และยังไม่ขึ้น RBC-Store
+
+**Dev:** ทดสอบด้วย login และ Firebase จริง ทั้งเพิ่มสินค้าพร้อมรูป เพิ่มรูปต่อ จองแบบมีและไม่มีข้อมูล แก้และยกเลิกจอง ขาย ยกเลิกการขาย ลบ และกู้คืน ยอดก่อนและหลังเท่ากัน ข้อมูลผู้จองถูกลบเมื่อขายหรือยกเลิก
+
+**Production ตามลำดับ**
+
+| ขั้น | ผล |
+|---|---|
+| Rules และ index | สำเร็จ คง index เก่า `products: search_keywords + created_at` ไว้ (ไม่ใช้ `--force`) |
+| หลังบ้าน | สำเร็จ เวอร์ชันก่อนหน้าคือ 2 ก.ค. 2026 16:28 |
+| เติมคำค้น | แก้ 31 จาก 325 ชิ้น ไม่มีรายการที่ข้าม |
+| Public API | `publicApi` และ `publicApiProd` สำเร็จ |
+| Rules ของรูป | สำเร็จ รูปบนหน้าร้านเปิดได้ |
+
+เทียบ API ก่อนและหลังโดยเลี่ยง cache: สินค้า 324 ชิ้น ลำดับ และทุก field ในรายการตรงกัน หมวดหมู่ แบรนด์ ค่าหน้าเว็บ และผลค้นหา 5 คำตรงกัน ไม่มีราคาทุนหรือข้อมูลผู้จอง
+
+**ถอยกลับ**
+- หลังบ้าน: Firebase Hosting ของ `ratchaburi-camera-prod` เลือก Rollback ไปเวอร์ชันก่อนหน้า คง rules ไว้
+- API: deploy จาก `39b25c3` ซึ่งใกล้เคียงกับรุ่นที่ใช้ก่อนหน้า ไม่ใช่ `main`
+- คำค้น: `--restore .data/backups/product-search_ratchaburi-camera-prod_2026-12-24T04-20-12-456Z.json --execute`
+
+**ห้าม deploy production จาก `main` จนกว่าจะ merge งานนี้** เพราะจะพาหลังบ้านและ API กลับไปรุ่นเก่า
+
+**ยังไม่ได้ทดสอบ:** Safari, มือถือจริง และการขายหรือจองบน production
