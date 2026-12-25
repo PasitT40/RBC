@@ -15,7 +15,7 @@ export const describeMethod = ({ method, installment_months: months }: Pick<Orde
 export const BANK_LABELS: Record<BankCode, string> = {
   KBANK: "กสิกรไทย", SCB: "ไทยพาณิชย์", BBL: "กรุงเทพ", KTB: "กรุงไทย", BAY: "กรุงศรีอยุธยา", TTB: "ทหารไทยธนชาต",
   GSB: "ออมสิน", BAAC: "ธ.ก.ส.", GHB: "อาคารสงเคราะห์", UOB: "ยูโอบี", CIMBT: "ซีไอเอ็มบี ไทย", KKP: "เกียรตินาคินภัทร",
-  TISCO: "ทิสโก้", LHB: "แลนด์ แอนด์ เฮ้าส์", OTHER: "อื่น ๆ",
+  TISCO: "ทิสโก้", LHB: "แลนด์ แอนด์ เฮ้าส์", CLICX: "คลิกซ์ (CLICX)", OTHER: "อื่น ๆ",
 };
 
 export const MAX_PAYMENTS_PER_ORDER = 10;

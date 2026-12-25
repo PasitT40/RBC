@@ -148,7 +148,7 @@ export type CategoryBrandRecord = {
 // bank_accounts/{id}: owner only. Keep the codes in step with isValidBankAccount() in firestore.rules.
 export type BankCode =
   | "KBANK" | "SCB" | "BBL" | "KTB" | "BAY" | "TTB" | "GSB" | "BAAC"
-  | "GHB" | "UOB" | "CIMBT" | "KKP" | "TISCO" | "LHB" | "OTHER";
+  | "GHB" | "UOB" | "CIMBT" | "KKP" | "TISCO" | "LHB" | "CLICX" | "OTHER";
 export type AccountHolderType = "PERSONAL" | "COMPANY";
 
 export type BankAccountInput = {

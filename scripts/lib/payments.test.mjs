@@ -990,3 +990,11 @@ test("the form keeps the months for a card and drops them for other methods", ()
   assert.equal(form.matchSavedSale({ ...sale, payments: inputs([item]) }, saved).isSame, true);
   assert.equal(form.matchSavedSale({ ...sale, payments: inputs([{ ...item, installment: 3 }]) }, saved).isSame, false);
 });
+
+test("every bank offered in the form is accepted by the security rules", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const rules = await readFile(new URL("../../firestore.rules", import.meta.url), "utf8");
+  const codes = [.../data\.bank in \[([^\]]+)\]/.exec(rules)[1].matchAll(/'(\w+)'/g)].map(([, code]) => code);
+  assert.deepEqual(codes.sort(), Object.keys(pay.BANK_LABELS).sort());
+  assert.ok(codes.includes("CLICX"));
+});

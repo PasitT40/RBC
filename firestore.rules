@@ -93,7 +93,7 @@ service cloud.firestore {
         && data.keys().hasAll(['bank', 'name', 'last4', 'holder_name', 'holder_type',
           'is_active', 'order', 'created_at', 'updated_at'])
         && data.bank in ['KBANK', 'SCB', 'BBL', 'KTB', 'BAY', 'TTB', 'GSB', 'BAAC',
-          'GHB', 'UOB', 'CIMBT', 'KKP', 'TISCO', 'LHB', 'OTHER']
+          'GHB', 'UOB', 'CIMBT', 'KKP', 'TISCO', 'LHB', 'CLICX', 'OTHER']
         && data.name is string && data.name.size() > 0 && data.name.size() <= 80
         && (data.last4 == null
           || (data.last4 is string && data.last4.matches('[0-9]{4}')))
