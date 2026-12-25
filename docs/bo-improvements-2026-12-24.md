@@ -285,7 +285,21 @@ Deploy จาก `feat/bo-polish` ที่ `8f66e7e` แล้ว merge เข�
 
 **ยังไม่ได้ทดสอบ:** Safari, มือถือจริง และการขายหรือจองบน production
 
-## 12. บัญชีรับเงินและสลิป (ยังไม่ deploy)
+## 12. บัญชีรับเงินและสลิป (ขึ้น production แล้ว 26 ธ.ค. 2026)
+
+**ผล deploy:** dev แล้วตามด้วย production จาก `6aa320a` ตามลำดับ Firestore rules → Storage rules → CORS → hosting ไม่ได้ deploy public API เพราะไม่มีโค้ดเปลี่ยน
+
+| ตรวจอะไร | ผล |
+|---|---|
+| `typecheck`, script test, API test | ผ่าน, 101 ข้อ, 600 ข้อ |
+| Firebase Emulator: สิทธิ์ ขาย ผ่อน แบ่งจ่าย สลิป ยืนยันเงินเข้า ยกเลิกการขาย ออเดอร์เก่า | ผ่าน 35 ข้อ |
+| ชุดทดสอบหน้าจอรับเงิน | ผ่านทุกเคส ปรับ test 3 จุดที่อ้างวันที่ คอลัมน์ CSV และกล่องยืนยันแบบเก่า |
+| คนที่ไม่ login อ่านบัญชี ออเดอร์ การจอง และสลิป (dev และ production) | ถูกปฏิเสธทั้งหมด |
+| Public API ก่อนและหลัง, index ของ production | เหมือนเดิม index `search_keywords + created_at` ยังอยู่ |
+
+- CORS ของ bucket เดิมว่างทั้งสองฝั่ง ตอนนี้อนุญาต `GET` เฉพาะโดเมนหลังบ้านของฝั่งนั้น อย่าใช้ `cors.json` ใน repo เพราะเปิดให้ทุกเว็บ
+- ถอยกลับ: Hosting ของ `ratchaburi-camera-prod` เลือก Rollback ไป version `50ab2533385c2990` คง rules ไว้
+- **ยังไม่ได้ลอง:** login จริงแล้วบันทึกบัญชีหรือขายบน dev และ production, เปิดสลิปด้วยไฟล์จริงผ่าน CORS, Safari, มือถือจริง และเงินก้อนเดียว 21 และ 50 รายการบน Firebase จริง
 
 Branch `feat/bank-accounts` วิธีใช้อยู่ใน `docs/backoffice-user-guide.md` ข้อมูลและ transaction อยู่ใน `docs/firestore.spec.md`
 
@@ -298,7 +312,7 @@ Branch `feat/bank-accounts` วิธีใช้อยู่ใน `docs/backof
 | เปิดกล่องรับเงินเดียวกันสองเครื่อง | เตือนว่าถูกแก้จากที่อื่น ไม่ลบสลิปที่อีกเครื่องเพิ่งแนบ |
 | จองแล้วขายทันที | วันที่ของก้อนมัดจำเติมให้ |
 
-**ต้องลองบน dev ก่อน production:** rules และสิทธิ์จริง, คนที่ไม่ได้ login เปิดสลิปไม่ได้, query ไม่ขาด index, เงินก้อนเดียว 21 และ 50 รายการ, CORS ของสลิปใน Chrome และ Safari, สองเครื่องจริง และมือถือจริง
+**รายการที่ตั้งใจลองบน Firebase จริง (ดูผลด้านบนว่าข้อไหนยังไม่ได้ลอง):** rules และสิทธิ์จริง, คนที่ไม่ได้ login เปิดสลิปไม่ได้, query ไม่ขาด index, เงินก้อนเดียว 21 และ 50 รายการ, CORS ของสลิปใน Chrome และ Safari, สองเครื่องจริง และมือถือจริง
 
 **ลำดับ deploy:** Firestore rules → Storage rules → CORS → hosting
 
