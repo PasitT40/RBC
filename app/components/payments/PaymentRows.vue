@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AccountSelect from "./AccountSelect.vue";
+import InstallmentPicker from "./InstallmentPicker.vue";
 import MethodPicker from "./MethodPicker.vue";
 import SlipPickButton from "./SlipPickButton.vue";
 import SlipRow from "./SlipRow.vue";
@@ -106,6 +107,10 @@ const totalTone = computed(() => (price.value !== undefined && !amounts.value.di
 
       <template v-if="single">
         <MethodPicker :model-value="single.method" label="วิธีรับเงิน" @update:model-value="setMethod(single, $event)" />
+        <div v-if="single.method === 'CREDIT_CARD'" class="pay__months">
+          <span class="rbc-label">ผ่อนกับบัตร</span>
+          <InstallmentPicker v-model="single.installment" label="ผ่อนกับบัตร" />
+        </div>
         <AccountSelect :row="single" :bank-accounts="bankAccounts" :model-value="accountIdOf(single)" aria-label="เข้าบัญชี" @update:model-value="single.accountId = $event" />
       </template>
 
@@ -140,6 +145,10 @@ const totalTone = computed(() => (price.value !== undefined && !amounts.value.di
             <UiButton v-if="isSplit" class="part__delete" variant="ghost" size="sm" icon-only icon="mdi-trash-can-outline" :aria-label="`ลบก้อนที่ ${index + 1}`" @click="remove(row)" />
           </div>
           <MethodPicker :model-value="row.method" :label="isSplit ? `วิธีรับเงิน ก้อนที่ ${index + 1}` : 'วิธีรับเงิน'" :disabled-methods="depositOf(row) ? ['CASH'] : []" @update:model-value="setMethod(row, $event)" />
+          <div v-if="row.method === 'CREDIT_CARD'" class="pay__months">
+            <span class="rbc-label">ผ่อนกับบัตร</span>
+            <InstallmentPicker v-model="row.installment" :label="isSplit ? `ผ่อนกับบัตร ก้อนที่ ${index + 1}` : 'ผ่อนกับบัตร'" />
+          </div>
           <div class="part__grid">
             <UiField v-slot="{ id }" class="part__full" label="เข้าบัญชี">
               <AccountSelect :id="id" :row="row" :bank-accounts="bankAccounts" :model-value="accountIdOf(row)" :disabled="Boolean(depositOf(row))" @update:model-value="row.accountId = $event" />
@@ -193,6 +202,7 @@ const totalTone = computed(() => (price.value !== undefined && !amounts.value.di
 .pay__head .rbc-badge { margin-left: auto; }
 .pay__line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 13px; line-height: 1.5; color: var(--rbc-ink-2); }
 .pay__line .rbc-link { justify-content: center; min-width: 44px; font-size: 13px; }
+.pay__months { display: grid; gap: 4px; min-width: 0; }
 .pay__split { margin-left: auto; }
 .pay__warn { display: flex; align-items: flex-start; gap: 6px; font-size: 12.5px; font-weight: 600; line-height: 1.5; color: var(--rbc-warn-text); }
 .pay__warn .rbc-link { font-size: 12.5px; }

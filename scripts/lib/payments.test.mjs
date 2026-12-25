@@ -951,3 +951,42 @@ test("the owner's second press after a lost answer saves payments once", async (
   assert.equal((await orders.saveOrderPayments(edit)).payments_rev, 2);
   assert.equal(db.read("orders/o-a").payments_rev, 2);
 });
+
+test("card instalments are stored only for a card, in 3, 6 or 10 months", async () => {
+  const card = (over = {}) => row({ method: "CREDIT_CARD", received_date: null, ...over });
+  assert.equal(build([card({ installment_months: 6 })], 1000).payments[0].installment_months, 6);
+  // Nothing is added to a payment without instalments.
+  for (const payment of [card(), card({ installment_months: null }), row()]) assert.equal("installment_months" in build([payment], 1000).payments[0], false);
+  for (const bad of [card({ installment_months: 4 }), card({ installment_months: "6" }), row({ installment_months: 6 }), pending({ installment_months: 3 })]) {
+    assert.throws(() => build([bad], 1000), /Invalid installment/);
+  }
+
+  newProduct("a");
+  await sell("a", [card({ installment_months: 10 })]);
+  await saveSlips("a", 1, [{ paymentId: "p1", file: slip() }]);
+  await orders.confirmBankDeposit(deposit(["a"], { targets: [{ orderId: "o-a", expectedRev: 2, paymentIds: ["p1"] }] }));
+  const saved = db.read("orders/o-a");
+  assert.deepEqual([saved.payments[0].installment_months, saved.sold_price, saved.payments[0].amount], [10, 1000, 1000]);
+
+  // Changing only the months is a real change, also against another device.
+  const edit = { orderId: "o-a", expectedRev: 3, payments: [{ ...saved.payments[0], installment_months: 3 }], previous: saved.payments };
+  await orders.saveOrderPayments(edit);
+  assert.equal(db.read("orders/o-a").payments[0].installment_months, 3);
+  await assert.rejects(orders.saveOrderPayments({ ...edit, payments: [{ ...saved.payments[0], installment_months: 6 }] }), /Payments have changed/);
+});
+
+test("the form keeps the months for a card and drops them for other methods", () => {
+  const item = form.newPaymentRow({ method: "CREDIT_CARD", installment: 6 });
+  const inputs = (rows) => form.toPaymentInputs(rows, 1000, TODAY, [], () => null);
+  assert.equal(inputs([item])[0].installment_months, 6);
+  assert.equal("installment_months" in inputs([{ ...item, method: "TRANSFER" }])[0], false);
+  const [payment] = build(inputs([item]), 1000).payments;
+  assert.equal(form.rowFromPayment(payment).installment, 6);
+  assert.match(form.describeOrderPayments({ payments: [payment] }).text, /^บัตรเครดิต ผ่อน 6 เดือน · /);
+  assert.equal(form.describeOrderPayments({ payments: [payment] }).csv[0], "บัตรเครดิต ผ่อน 6 เดือน");
+  assert.match(form.summarizeSavedPayments([payment]), /^บัตรเครดิต ผ่อน 6 เดือน · .* · รอเงินเข้า$/);
+  const sale = { price: 1000, soldAt: new Date(2026, 11, 1), channel: "LINE", slips: [] };
+  const saved = { sold_price: 1000, sold_at: sale.soldAt, sold_channel: "LINE", payments: [payment] };
+  assert.equal(form.matchSavedSale({ ...sale, payments: inputs([item]) }, saved).isSame, true);
+  assert.equal(form.matchSavedSale({ ...sale, payments: inputs([{ ...item, installment: 3 }]) }, saved).isSame, false);
+});

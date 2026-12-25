@@ -227,6 +227,7 @@ Payments (`payments[]`, at most 10 per order, adding up to `sold_price`):
 - received_date: `YYYY-MM-DD` shop local day, `null` while the money has not arrived; may be before `sold_at`
 - bank_deposit_id: the same value on every payment that arrived as one bank credit, across orders. Not a reservation deposit
 - slip_path: Storage path of the customer's slip (`payment_slips/{orderId}/{file}.jpg`), or `null`. Never a download URL
+- installment_months: `3 | 6 | 10`, only on `CREDIT_CARD` and left out when the customer does not pay in instalments. The shop still receives one amount, so it changes no total, count or pending state
 
 Payment semantics:
 - an order without these fields has no payment details recorded; `[]` is a sale for 0 baht

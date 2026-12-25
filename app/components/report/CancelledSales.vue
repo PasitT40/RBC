@@ -5,7 +5,7 @@ import SlipViewer from "~/components/payments/SlipViewer.vue";
 import type { BankAccountRecord, OrderRecord } from "~/composables/firestore/types";
 import { formatDateShort, formatMoney } from "~/utils/format";
 import { accountLabel, resolvePaymentAccount, rowFromPayment } from "~/utils/paymentForm";
-import { PAYMENT_METHOD_LABELS, listSlipPaths } from "~/utils/payments";
+import { describeMethod, listSlipPaths } from "~/utils/payments";
 import { toLocalDate } from "~/utils/salesPeriod";
 
 /** การขายที่ยกเลิกแล้วไม่อยู่ในตารางไหน แต่สลิปมีข้อมูลลูกค้า ร้านจึงต้องเปิดดูและลบเองได้ */
@@ -41,7 +41,7 @@ const lines = computed(() => orders.value
     const account = payment.method === "CASH" ? null : resolvePaymentAccount(payment, props.accounts);
     return {
       key: `${order.id}:${payment.id}`, order, payment,
-      text: [PAYMENT_METHOD_LABELS[payment.method], account ? accountLabel(account) : "", payment.received_date ? `เงินเข้า ${formatDateShort(payment.received_date)}` : "ยังไม่ได้รับเงิน"].filter(Boolean).join(" · "),
+      text: [describeMethod(payment), account ? accountLabel(account) : "", payment.received_date ? `เงินเข้า ${formatDateShort(payment.received_date)}` : "ยังไม่ได้รับเงิน"].filter(Boolean).join(" · "),
     };
   }))
   .sort((a, b) => (toLocalDate(b.order.sold_at)?.getTime() ?? 0) - (toLocalDate(a.order.sold_at)?.getTime() ?? 0)));

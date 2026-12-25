@@ -3,7 +3,7 @@ import LoadError from "~/components/LoadError.vue";
 import type { BankAccountRecord } from "~/composables/firestore/types";
 import { LONG_WAIT_DAYS, type PendingItem, type PendingPayments } from "~/composables/usePendingPayments";
 import { formatDateShort, formatMoney } from "~/utils/format";
-import { MAX_DEPOSIT_ORDERS, PAYMENT_METHOD_LABELS, toSatang } from "~/utils/payments";
+import { MAX_DEPOSIT_ORDERS, describeMethod, toSatang } from "~/utils/payments";
 import { accountLabel, resolvePaymentAccount } from "~/utils/paymentForm";
 
 const props = defineProps<{ pending: PendingPayments; accounts: BankAccountRecord[] }>();
@@ -53,7 +53,7 @@ defineExpose({ clear });
           <label class="check"><input type="checkbox" :checked="selectedKeys.has(item.key)" :aria-label="`เลือก ${item.order.product_snapshot?.name ?? ''}`" @change="toggle(item.key)"></label>
           <div class="text">
             <div class="text__name" :title="item.order.product_snapshot?.name">{{ item.order.product_snapshot?.name || "ไม่มีชื่อสินค้า" }}</div>
-            <div class="text__meta rbc-num">{{ PAYMENT_METHOD_LABELS[item.payment.method] }} · {{ accountText(item) }} · ขาย {{ formatDateShort(item.order.sold_at, "ไม่มีวันที่") }}<template v-if="item.waitingDays !== null"> · <span :class="item.waitingDays >= LONG_WAIT_DAYS && 'text__late'">{{ item.waitingDays ? `รอมา ${item.waitingDays} วัน` : "ขายวันนี้" }}</span></template></div>
+            <div class="text__meta rbc-num">{{ describeMethod(item.payment) }} · {{ accountText(item) }} · ขาย {{ formatDateShort(item.order.sold_at, "ไม่มีวันที่") }}<template v-if="item.waitingDays !== null"> · <span :class="item.waitingDays >= LONG_WAIT_DAYS && 'text__late'">{{ item.waitingDays ? `รอมา ${item.waitingDays} วัน` : "ขายวันนี้" }}</span></template></div>
           </div>
           <b class="amount rbc-num">{{ formatMoney(item.payment.amount) }} <small>บาท</small></b>
           <UiButton class="go" size="sm" @click="emit('confirm', [item])">ยืนยันเงินเข้า</UiButton>

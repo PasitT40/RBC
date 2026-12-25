@@ -1,7 +1,7 @@
 import type {
-  BankAccountRecord, OrderPayment, OrderPaymentInput, OrderRecord, PaymentAccountSnapshot, PaymentMethod, SavePaymentSlipsInput,
+  BankAccountRecord, InstallmentMonths, OrderPayment, OrderPaymentInput, OrderRecord, PaymentAccountSnapshot, PaymentMethod, SavePaymentSlipsInput,
 } from "../composables/firestore/types";
-import { BANK_LABELS, PAYMENT_METHOD_LABELS, arePaymentsEqual, isPaymentDate, toSatang } from "./payments";
+import { BANK_LABELS, PAYMENT_METHOD_LABELS, arePaymentsEqual, describeMethod, isPaymentDate, toSatang } from "./payments";
 import { formatMoney } from "./format";
 import { toDateKey, toLocalDate } from "./salesPeriod";
 
@@ -11,6 +11,8 @@ export type PaymentRow = {
   /** มีอยู่ในการขายที่บันทึกแล้ว */
   isSaved: boolean;
   method: PaymentMethod;
+  /** ใช้เฉพาะบัตรเครดิต null = ไม่ผ่อน */
+  installment: InstallmentMonths | null;
   /** undefined = ยังไม่ได้เลือกเอง ใช้บัญชีตั้งต้นของวิธีนั้น, null = ยังไม่ระบุบัญชี */
   accountId: string | null | undefined;
   /** บัญชีที่บันทึกไว้เดิม ใช้แสดงและบันทึกซ้ำได้แม้โหลดบัญชีไม่สำเร็จ */
@@ -39,7 +41,7 @@ export type PaymentErrors = { isTotalWrong: boolean; rows: Record<string, RowErr
 export const isPaidLater = (method: PaymentMethod) => method === "CREDIT_CARD" || method === "COD";
 
 export const newPaymentRow = (over: Partial<PaymentRow> = {}): PaymentRow => ({
-  id: crypto.randomUUID(), isSaved: false, method: "TRANSFER", accountId: undefined, savedAccount: null, amount: null,
+  id: crypto.randomUUID(), isSaved: false, method: "TRANSFER", installment: null, accountId: undefined, savedAccount: null, amount: null,
   isReceived: !isPaidLater(over.method ?? "TRANSFER"), date: null, fee: "", tag: "", isDateGuess: false,
   slipFile: null, slipUrl: "", savedSlip: null, removesSlip: false, depositId: null, leavesDeposit: false,
   ...over,
@@ -49,6 +51,7 @@ export const rowFromPayment = (payment: OrderPayment): PaymentRow => newPaymentR
   id: payment.id,
   isSaved: true,
   method: payment.method,
+  installment: payment.installment_months ?? null,
   accountId: payment.account_id,
   savedAccount: payment.account_id && payment.account ? { id: payment.account_id, account: payment.account } : null,
   amount: String(payment.amount),
@@ -173,6 +176,7 @@ export const toPaymentInputs = (
       account_id: account ? accountId : null,
       account,
       received_date: row.isReceived ? row.date ?? baseDate : null,
+      ...(row.method === "CREDIT_CARD" && row.installment ? { installment_months: row.installment } : {}),
       ...(row.leavesDeposit ? { leaves_deposit: true } : {}),
     };
   });
@@ -226,7 +230,8 @@ export const matchSavedSale = (
     && sent.payments.every((payment, index) => {
       const other = savedPayments[index]!;
       return isSameMoney(payment, other) && toSatang(payment.fee) === toSatang(other.fee)
-        && payment.account_id === other.account_id && payment.received_date === other.received_date;
+        && payment.account_id === other.account_id && payment.received_date === other.received_date
+        && (payment.installment_months ?? null) === (other.installment_months ?? null);
     });
   return { isSame, slips, skippedSlips: sent.slips.length - slips.length };
 };
@@ -251,7 +256,7 @@ export const summarizeSavedPayments = (payments: OrderPaymentInput[], accounts: 
   if (payments.length > 1) return `แบ่ง ${payments.length} ก้อน${pending ? ` · รอเงินเข้า ${formatMoney(pending)} บาท` : ""}`;
   if (first.method === "CASH") return PAYMENT_METHOD_LABELS.CASH;
   const account = resolvePaymentAccount(first, accounts);
-  return `${PAYMENT_METHOD_LABELS[first.method]} · ${account ? accountLabel(account) : UNSPECIFIED_ACCOUNT}${pending ? " · รอเงินเข้า" : ""}`;
+  return `${describeMethod(first)} · ${account ? accountLabel(account) : UNSPECIFIED_ACCOUNT}${pending ? " · รอเงินเข้า" : ""}`;
 };
 
 /** ข้อความในคอลัมน์รับเงินและ CSV การขาย เงินสดไม่มีสลิปจึงไม่นับ */
@@ -266,12 +271,12 @@ export const describeOrderPayments = (order: Pick<OrderRecord, "payments">, acco
   const text = !first ? "ไม่มียอดรับ"
     : payments.length > 1 ? `แบ่ง ${payments.length} ก้อน`
       : first.method === "CASH" ? PAYMENT_METHOD_LABELS.CASH
-        : `${PAYMENT_METHOD_LABELS[first.method]} · ${names[0]?.name ?? UNSPECIFIED_ACCOUNT}`;
+        : `${describeMethod(first)} · ${names[0]?.name ?? UNSPECIFIED_ACCOUNT}`;
   const joinUnique = (values: string[]) => [...new Set(values)].join(" + ");
   return {
     text, isMissing: false, isPending, slips, slipSlots: slots.length,
     csv: [
-      joinUnique(payments.map((payment) => PAYMENT_METHOD_LABELS[payment.method])) || "ไม่มียอดรับ",
+      joinUnique(payments.map(describeMethod)) || "ไม่มียอดรับ",
       joinUnique(names.map((account) => (account ? accountLabel(account) : UNSPECIFIED_ACCOUNT))),
       isPending ? "รอเงินเข้า" : "เข้าแล้ว",
       !slips ? "ไม่มี" : slots.length > 1 ? `${slips}/${slots.length}` : "มี",

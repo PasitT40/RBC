@@ -164,6 +164,8 @@ export type BankAccountPatch = Partial<Omit<BankAccountInput, "bank" | "holder_t
 export type BankAccountRecord = BankAccountInput & { id: string; created_at?: unknown; updated_at?: unknown };
 
 export type PaymentMethod = "TRANSFER" | "CREDIT_CARD" | "COD" | "CASH";
+/** The customer pays the card issuer in instalments; the shop still receives one amount. */
+export type InstallmentMonths = 3 | 6 | 10;
 export type PaymentAccountSnapshot = Pick<BankAccountInput, "bank" | "name" | "last4" | "holder_name" | "holder_type">;
 
 export type OrderPayment = {
@@ -177,6 +179,7 @@ export type OrderPayment = {
   bank_deposit_id: string | null; // same value = arrived as one bank credit; not a reservation deposit
   // Storage path of the customer's slip, never a download URL: that link would work without login.
   slip_path: string | null;
+  installment_months?: InstallmentMonths; // CREDIT_CARD only; left out when the customer does not pay in instalments
 };
 export type OrderPaymentInput = Omit<OrderPayment, "bank_deposit_id" | "slip_path"> & {
   /** true = this payment did not arrive with the rest of its bank deposit. Never stored. */

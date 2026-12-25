@@ -8,7 +8,7 @@ import type { OrderPaymentFields, OrderRecord } from "~/composables/firestore/ty
 import type { BankAccountList } from "~/composables/useBankAccountList";
 import { formatDateShort, formatMoney } from "~/utils/format";
 import { checkFreshOrder, newPaymentRow, rowFromPayment, type OrderConflict } from "~/utils/paymentForm";
-import { PAYMENT_METHOD_LABELS } from "~/utils/payments";
+import { describeMethod } from "~/utils/payments";
 import { buildSaleSummary } from "~/utils/saleSummary";
 import { toDateKey, toLocalDate } from "~/utils/salesPeriod";
 
@@ -180,7 +180,7 @@ const save = async () => {
         slips,
         items: slips.filter((slip) => slip.file).map(({ paymentId }) => {
           const payment = received.find(({ id }) => id === paymentId)!;
-          return { paymentId, url: payments.rows.value.find(({ id }) => id === paymentId)?.slipUrl ?? "", text: `${PAYMENT_METHOD_LABELS[payment.method]} ${formatMoney(payment.amount)} บาท` };
+          return { paymentId, url: payments.rows.value.find(({ id }) => id === paymentId)?.slipUrl ?? "", text: `${describeMethod(payment)} ${formatMoney(payment.amount)} บาท` };
         }),
         onSaved: (latest) => emit("changed", [{ ...target, ...latest }]),
         onDone: finish,

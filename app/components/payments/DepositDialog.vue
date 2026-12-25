@@ -2,7 +2,7 @@
 import type { OrderPayment, OrderRecord } from "~/composables/firestore/types";
 import type { BankAccountList } from "~/composables/useBankAccountList";
 import { formatDateShort, formatMoney } from "~/utils/format";
-import { BANK_LABELS, PAYMENT_METHOD_LABELS, toSatang } from "~/utils/payments";
+import { BANK_LABELS, describeMethod, toSatang } from "~/utils/payments";
 import { MONEY_FORMAT_HINT, accountLabel, parseMoney } from "~/utils/paymentForm";
 import { toDateKey } from "~/utils/salesPeriod";
 
@@ -138,7 +138,7 @@ const save = async () => {
         <li v-for="{ order, payment } in items" :key="`${order.id}:${payment.id}`" :class="failedIds.includes(order.id) && 'failed'">
           <span class="items__name rbc-truncate"><v-icon v-if="failedIds.includes(order.id)" icon="mdi-alert-circle-outline" size="16" /> {{ order.product_snapshot?.name || "ไม่มีชื่อสินค้า" }}</span>
           <b class="rbc-num">{{ formatMoney(payment.amount) }}</b>
-          <span class="rbc-hint rbc-num">{{ PAYMENT_METHOD_LABELS[payment.method] }} · ขาย {{ formatDateShort(order.sold_at, "ไม่มีวันที่") }}<template v-if="failedIds.includes(order.id)"> · รายการนี้มีปัญหา</template></span>
+          <span class="rbc-hint rbc-num">{{ describeMethod(payment) }} · ขาย {{ formatDateShort(order.sold_at, "ไม่มีวันที่") }}<template v-if="failedIds.includes(order.id)"> · รายการนี้มีปัญหา</template></span>
         </li>
         <li v-if="isMany" class="items__total"><b>{{ isEditing ? "ยอดเต็ม" : "ยอดที่รอ" }} {{ items.length }} รายการ</b><b class="rbc-num">{{ formatMoney(total) }}</b></li>
       </ul>

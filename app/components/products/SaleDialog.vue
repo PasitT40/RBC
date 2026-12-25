@@ -9,7 +9,7 @@ import { parsePriceInput } from "~/utils/productForm";
 import { formatDateShort, formatMoney, formatSigned } from "~/utils/format";
 import { buildDepositRows, matchSavedSale, newPaymentRow, summarizeSavedPayments } from "~/utils/paymentForm";
 import { buildSaleSummary } from "~/utils/saleSummary";
-import { PAYMENT_METHOD_LABELS, toSatang } from "~/utils/payments";
+import { describeMethod, toSatang } from "~/utils/payments";
 import { toDateKey, toLocalDate } from "~/utils/salesPeriod";
 
 const props = defineProps<{ reservations: ReservationRecords }>();
@@ -255,7 +255,7 @@ const save = async () => {
       slips,
       items: slips.map(({ paymentId }) => {
         const payment = received.find(({ id }) => id === paymentId)!;
-        return { paymentId, url: payments.rows.value.find(({ id }) => id === paymentId)?.slipUrl ?? "", text: `${PAYMENT_METHOD_LABELS[payment.method]} ${formatMoney(payment.amount)} บาท` };
+        return { paymentId, url: payments.rows.value.find(({ id }) => id === paymentId)?.slipUrl ?? "", text: `${describeMethod(payment)} ${formatMoney(payment.amount)} บาท` };
       }),
       onSaved: () => undefined,
       onDone: finish,

@@ -1,6 +1,6 @@
 import type {
   BankAccountInput, BankAccountRecord, BankCode, OrderPayment, OrderPaymentFields, OrderPaymentInput, OrderRecord,
-  PaymentAccountSnapshot, PaymentMethod,
+  InstallmentMonths, PaymentAccountSnapshot, PaymentMethod,
 } from "../composables/firestore/types";
 import { toDateKey } from "./salesPeriod";
 
@@ -8,6 +8,10 @@ export const PAYMENT_METHODS = ["TRANSFER", "CREDIT_CARD", "COD", "CASH"] as con
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   TRANSFER: "โอน", CREDIT_CARD: "บัตรเครดิต", COD: "COD", CASH: "เงินสด",
 };
+export const INSTALLMENT_MONTHS = [3, 6, 10] as const satisfies readonly InstallmentMonths[];
+/** "บัตรเครดิต ผ่อน 6 เดือน" ใช้ทุกที่ที่บอกวิธีรับเงินของก้อนหนึ่ง */
+export const describeMethod = ({ method, installment_months: months }: Pick<OrderPayment, "method" | "installment_months">): string =>
+  months ? `${PAYMENT_METHOD_LABELS[method]} ผ่อน ${months} เดือน` : PAYMENT_METHOD_LABELS[method];
 export const BANK_LABELS: Record<BankCode, string> = {
   KBANK: "กสิกรไทย", SCB: "ไทยพาณิชย์", BBL: "กรุงเทพ", KTB: "กรุงไทย", BAY: "กรุงศรีอยุธยา", TTB: "ทหารไทยธนชาต",
   GSB: "ออมสิน", BAAC: "ธ.ก.ส.", GHB: "อาคารสงเคราะห์", UOB: "ยูโอบี", CIMBT: "ซีไอเอ็มบี ไทย", KKP: "เกียรตินาคินภัทร",
@@ -120,6 +124,8 @@ const normalizePayment = (input: OrderPaymentInput, previous: OrderPayment | und
   const accountId = input.account_id || null;
   if (accountId && !input.account) throw new Error("Invalid bank account");
   if (input.method === "CASH" && (accountId || fee || !receivedDate)) throw new Error("Invalid cash payment");
+  const months = input.installment_months ?? null;
+  if (months !== null && (input.method !== "CREDIT_CARD" || !INSTALLMENT_MONTHS.includes(months))) throw new Error("Invalid installment");
 
   // ย้ายวันหรือบัญชีแล้วไม่ใช่เงินก้อนเดิมอีกต่อไป และผู้เรียกกำหนดก้อนเองไม่ได้
   const isSameCredit = !input.leaves_deposit && input.method !== "CASH" && receivedDate !== null
@@ -135,6 +141,7 @@ const normalizePayment = (input: OrderPaymentInput, previous: OrderPayment | und
     bank_deposit_id: isSameCredit ? previous.bank_deposit_id ?? null : null,
     // เปลี่ยนสลิปได้ทาง savePaymentSlips เท่านั้น
     slip_path: previous?.slip_path ?? null,
+    ...(months ? { installment_months: months } : {}),
   };
 };
 
@@ -155,7 +162,7 @@ export const buildPaymentFields = (input: {
   return derivePaymentFields(rows, rev);
 };
 
-const COMPARED_FIELDS = ["id", "method", "amount", "fee", "account_id", "received_date", "bank_deposit_id", "slip_path"] as const;
+const COMPARED_FIELDS = ["id", "method", "amount", "fee", "account_id", "received_date", "bank_deposit_id", "slip_path", "installment_months"] as const;
 /** เทียบทีละช่อง เพราะ Firestore ไม่รักษาลำดับ key */
 export const arePaymentsEqual = (a: OrderPayment[], b: OrderPayment[] = []): boolean =>
   a.length === b.length && a.every((payment, index) => COMPARED_FIELDS.every((field) => (payment[field] ?? null) === (b[index]![field] ?? null)));

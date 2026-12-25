@@ -143,7 +143,7 @@ const exportCsv = () => {
   const sizes = new Map<string, number>();
   for (const { payment } of lines) if (payment.bank_deposit_id) sizes.set(payment.bank_deposit_id, (sizes.get(payment.bank_deposit_id) ?? 0) + 1);
   const shared = [...sizes].filter(([, size]) => size > 1).map(([id]) => id);
-  const header = ["วันที่เงินเข้า", "สินค้า", "SKU", "วันที่ขาย", "วิธีรับเงิน", "บัญชีรับเงิน", "ธนาคาร", "เจ้าของบัญชี", "ประเภทบัญชี", "จำนวนเงิน", "ค่าธรรมเนียม", "เข้าสุทธิ", "เงินก้อนเดียวกัน", "สลิป", "เลขที่รายการ"];
+  const header = ["วันที่เงินเข้า", "สินค้า", "SKU", "วันที่ขาย", "วิธีรับเงิน", "ผ่อน (เดือน)", "บัญชีรับเงิน", "ธนาคาร", "เจ้าของบัญชี", "ประเภทบัญชี", "จำนวนเงิน", "ค่าธรรมเนียม", "เข้าสุทธิ", "เงินก้อนเดียวกัน", "สลิป", "เลขที่รายการ"];
   const formatKey = (key: string) => key.split("-").reverse().join("/");
   const toCsvDate = (value: unknown) => {
     const date = toLocalDate(value);
@@ -155,6 +155,7 @@ const exportCsv = () => {
     order.product_snapshot?.sku ?? "-",
     toCsvDate(order.sold_at),
     PAYMENT_METHOD_LABELS[payment.method],
+    payment.installment_months ?? "",
     payment.method === "CASH" ? "" : account ? accountLabel(account) : "ยังไม่ระบุบัญชี",
     account ? BANK_LABELS[account.bank] : "",
     account?.holder_name ?? "",

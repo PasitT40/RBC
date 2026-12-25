@@ -39,6 +39,7 @@ const KNOWN_ERRORS: Record<string, string> = {
   "Too many payments": "แบ่งจ่ายได้ไม่เกิน 10 ก้อนต่อหนึ่งการขาย",
   "Invalid payment id": "ข้อมูลรับเงินไม่ถูกต้อง ปิดกล่องแล้วเปิดใหม่อีกครั้ง",
   "Invalid payment method": "กรุณาเลือกวิธีรับเงิน",
+  "Invalid installment": "จำนวนเดือนที่ผ่อนไม่ถูกต้อง เลือก 3, 6 หรือ 10 เดือน และใช้กับบัตรเครดิตเท่านั้น",
   "Invalid payment amount": "จำนวนเงินต้องมากกว่า 0",
   "Invalid payment fee": "ค่าธรรมเนียมต้องไม่ติดลบและไม่เกินยอดรับเงิน",
   "Invalid payment date": "วันที่เงินเข้าไม่ถูกต้อง และต้องไม่เกินวันนี้",
