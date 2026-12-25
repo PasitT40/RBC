@@ -158,7 +158,7 @@ const SHOW_OPTIONS: Option[] = [{ value: "1", label: "แสดงบนหน�
 
 const selects = computed(() => [
   { key: "category" as const, label: "หมวดหมู่", all: "ทั้งหมด", options: categoryOptions.value },
-  { key: "brand" as const, label: "แบรนด์", all: filters.value.category ? "ทุกแบรนด์ในหมวด" : "ทั้งหมด", options: brandOptions.value },
+  { key: "brand" as const, label: "แบรนด์", all: "ทั้งหมด", options: brandOptions.value },
   { key: "age" as const, label: "อายุสต็อก", all: "ทั้งหมด", options: AGE_OPTIONS },
   { key: "show" as const, label: "หน้าเว็บ", all: "ทั้งหมด", options: SHOW_OPTIONS },
 ]);

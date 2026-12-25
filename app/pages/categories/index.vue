@@ -376,6 +376,7 @@ onMounted(() => loadPageData());
   .phone-select { display: grid; margin-bottom: 12px; }
   .layout { grid-template-columns: minmax(0, 1fr); }
   .list { display: none; }
+  .cell-actions :deep(.rbc-btn) { width: 44px; height: 44px; }
 }
 @media (max-width: 720px) {
   .head, .tools { padding: 12px 14px; }

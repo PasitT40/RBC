@@ -413,7 +413,7 @@ onMounted(() => {
       <UiField v-slot="{ id }" class="filters__month" label="ถึงเดือน">
         <input :id="id" class="rbc-input" :min="FIRST_MONTH" type="month" :value="toMonth" :disabled="exporting" @change="chooseMonth('to', ($event.target as HTMLInputElement).value)">
       </UiField>
-      <UiButton v-if="!preset" variant="ghost" icon="mdi-close" :disabled="isFilterBusy" @click="choosePreset('all')">ล้างช่วง</UiButton>
+      <UiButton v-if="!preset" class="filters__clear" variant="ghost" icon="mdi-close" :disabled="isFilterBusy" @click="choosePreset('all')">ล้างช่วง</UiButton>
     </div>
 
     <template v-if="isMoneyTab">
@@ -537,6 +537,7 @@ onMounted(() => {
 @media (max-width: 1399px) { .col-id { display: none; } .name { max-width: 240px; } .col-pay > * { width: 136px; } }
 @media (max-width: 1270px) { .col-wide { display: none; } .col-pay > * { width: 128px; } }
 @media (max-width: 720px) {
+  .filters__clear { flex: 0 0 100%; justify-content: flex-start; }
   .filters__presets { display: flex; width: 100%; overflow-x: auto; scrollbar-width: none; }
   .filters__presets button { flex: 1 0 auto; justify-content: center; }
   .filters__month { flex: 1; width: auto; min-width: 0; }
