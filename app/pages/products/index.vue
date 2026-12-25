@@ -398,7 +398,7 @@ const deleteLeftovers = async () => {
         @change="onSelect(select.key, $event)"
       >
         <option value="">{{ select.label }}: {{ select.all }}</option>
-        <option v-for="option in select.options" :key="option.value" :value="option.value">{{ select.label }}: {{ option.label }}</option>
+        <option v-for="option in select.options" :key="option.value" :value="option.value">{{ option.label }}</option>
       </select>
       <UiButton icon="mdi-tune-variant" aria-haspopup="menu" @click="filterMenu = $event.currentTarget as HTMLElement">{{ filterMenuLabel }}</UiButton>
     </div>

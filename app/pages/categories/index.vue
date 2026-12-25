@@ -371,10 +371,13 @@ onMounted(() => loadPageData());
   .layout { grid-template-columns: 260px minmax(0, 1fr); }
   .cell-name b { max-width: 150px; }
 }
-@media (max-width: 720px) {
+/* แท็บเล็ก: รายการหมวดเป็นช่องเลือก ตารางแบรนด์จึงกว้างพอให้เห็นปุ่มแก้และลบ */
+@media (max-width: 900px) {
   .phone-select { display: grid; margin-bottom: 12px; }
   .layout { grid-template-columns: minmax(0, 1fr); }
   .list { display: none; }
+}
+@media (max-width: 720px) {
   .head, .tools { padding: 12px 14px; }
   .head__actions { width: 100%; }
   .head__actions > :first-child { margin-right: auto; }

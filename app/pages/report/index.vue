@@ -535,7 +535,7 @@ onMounted(() => {
 .more { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--rbc-line); font-size: 13px; color: var(--rbc-ink-2); }
 .more > span { flex: 1; min-width: 200px; }
 @media (max-width: 1399px) { .col-id { display: none; } .name { max-width: 240px; } .col-pay > * { width: 136px; } }
-@media (max-width: 1240px) { .col-wide { display: none; } .name { max-width: 240px; } }
+@media (max-width: 1270px) { .col-wide { display: none; } .col-pay > * { width: 128px; } }
 @media (max-width: 720px) {
   .filters__presets { display: flex; width: 100%; overflow-x: auto; scrollbar-width: none; }
   .filters__presets button { flex: 1 0 auto; justify-content: center; }

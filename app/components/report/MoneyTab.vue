@@ -269,6 +269,7 @@ const exportCsv = () => {
   .figure { padding: 14px; }
   .figure__value { font-size: 23px; }
 }
+@media (max-width: 860px) { .figure__value { font-size: 19px; } }
 @media (max-width: 720px) {
   .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .figure { padding: 12px 14px; }
