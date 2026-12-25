@@ -45,7 +45,7 @@ const meta = computed(() => [props.product.category_name, props.product.brand_na
 <style scoped>
 .c-photo { width: 76px; }
 .c-photo .rbc-vf { width: 52px; height: 52px; }
-.c-product { min-width: 220px; max-width: 420px; }
+.c-product { min-width: 212px; max-width: 420px; }
 .c-date { white-space: nowrap; }
 .p-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 14.5px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
 .p-name:hover { color: var(--rbc-accent-text); }
@@ -53,5 +53,6 @@ const meta = computed(() => [props.product.category_name, props.product.brand_na
 .p-sku { color: var(--rbc-ink-2); }
 .is-deleted .p-name { color: var(--rbc-ink-2); text-decoration: line-through; }
 .is-deleted .rbc-vf { opacity: .55; }
-@media (max-width: 1100px) { .c-updated { display: none; } }
+/* แถบข้างกินที่ไป จอ 1280 จึงต้องซ่อนคอลัมน์นี้ ไม่งั้นปุ่มท้ายแถวหลุดขอบ */
+@media (max-width: 1340px) { .c-updated { display: none; } }
 </style>

@@ -1,4 +1,4 @@
-import { deleteObject, getDownloadURL, listAll, ref as storageRef, uploadBytes, type FirebaseStorage } from "firebase/storage";
+import { deleteObject, getBlob, getDownloadURL, listAll, ref as storageRef, uploadBytes, type FirebaseStorage } from "firebase/storage";
 
 export type WebPConversionOptions = {
   maxWidth?: number;
@@ -27,6 +27,11 @@ export const IMAGE_UPLOAD_PROFILES = {
     maxHeight: 800,
     quality: 0.8,
   },
+  paymentSlip: {
+    maxWidth: 1600,
+    maxHeight: 2400,
+    quality: 0.85,
+  },
 } as const satisfies Record<string, WebPConversionOptions>;
 
 const getResizedDimensions = (
@@ -49,7 +54,7 @@ const getResizedDimensions = (
   };
 };
 
-export const convertToWebP = (file: File, options: WebPConversionOptions = {}): Promise<File> => {
+const convertImage = (file: File, options: WebPConversionOptions, type: "image/webp" | "image/jpeg"): Promise<File> => {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = (e) => {
@@ -71,6 +76,11 @@ export const convertToWebP = (file: File, options: WebPConversionOptions = {}): 
           return;
         }
 
+        if (type === "image/jpeg") {
+          // JPEG has no transparency: a transparent area would turn black.
+          ctx.fillStyle = "#fff";
+          ctx.fillRect(0, 0, width, height);
+        }
         ctx.drawImage(img, 0, 0, width, height);
         canvas.toBlob((blob) => {
           if (!blob) {
@@ -78,9 +88,9 @@ export const convertToWebP = (file: File, options: WebPConversionOptions = {}): 
             return;
           }
 
-          const newName = file.name.replace(/\.[^/.]+$/, ".webp");
-          resolve(new File([blob], newName, { type: "image/webp" }));
-        }, "image/webp", options.quality ?? 0.8);
+          const newName = file.name.replace(/\.[^/.]+$/, type === "image/jpeg" ? ".jpg" : ".webp");
+          resolve(new File([blob], newName, { type }));
+        }, type, options.quality ?? 0.8);
       };
       img.onerror = (err) => reject(err);
       img.src = e.target?.result as string;
@@ -89,6 +99,9 @@ export const convertToWebP = (file: File, options: WebPConversionOptions = {}): 
     reader.readAsDataURL(file);
   });
 };
+
+export const convertToWebP = (file: File, options: WebPConversionOptions = {}): Promise<File> =>
+  convertImage(file, options, "image/webp");
 
 export const uploadImageAsWebP = async (
   storage: FirebaseStorage,
@@ -151,5 +164,67 @@ export const deleteStorageFolder = async (storage: FirebaseStorage, folderPath: 
     await Promise.all(list.items.map((item) => deleteObject(item)));
   } catch (error) {
     console.warn("Could not delete folder:", error);
+  }
+};
+
+/* ---------- Payment slips: customers' personal data, owner only ---------- */
+
+// Keep the folder and the size limit in step with storage.rules.
+const SLIP_FOLDER = "payment_slips";
+const MAX_SLIP_BYTES = 5 * 1024 * 1024;
+/** Long enough for an upload in another tab to reach its order. */
+const SLIP_LEFTOVER_AGE_MS = 24 * 60 * 60 * 1000;
+
+const slipRef = (storage: FirebaseStorage, path: string) => {
+  if (!path.startsWith(`${SLIP_FOLDER}/`)) throw new Error("Slip not found");
+  return storageRef(storage, path);
+};
+
+/**
+ * Returns the Storage path. Never call getDownloadURL here: its link works without login.
+ * JPEG because Safari cannot write WebP. Redrawing the image also drops its location data,
+ * and the new name hides the original one, which may contain the customer's name.
+ */
+export const uploadPaymentSlip = async (storage: FirebaseStorage, orderId: string, rawFile: File, uploadKey: string = crypto.randomUUID()): Promise<string> => {
+  const file = await convertImage(rawFile, IMAGE_UPLOAD_PROFILES.paymentSlip, "image/jpeg").catch(() => null);
+  if (!file || file === rawFile) throw new Error("Slip image cannot be read");
+  if (file.size > MAX_SLIP_BYTES) throw new Error("Slip image is too large");
+  const path = `${SLIP_FOLDER}/${orderId}/${Date.now()}_${uploadKey}.jpg`;
+  await uploadBytes(slipRef(storage, path), file, { contentType: "image/jpeg", cacheControl: "private, no-store" });
+  return path;
+};
+
+/** Goes through the signed-in SDK. The page must revoke any object URL it makes from the result. */
+export const readPaymentSlip = (storage: FirebaseStorage, path: string): Promise<Blob> => getBlob(slipRef(storage, path), MAX_SLIP_BYTES);
+
+/** Throws when the file may still be there. A file that is already gone counts as deleted. */
+export const deletePaymentSlip = async (storage: FirebaseStorage, path: string): Promise<void> => {
+  try {
+    await deleteObject(slipRef(storage, path));
+  } catch (error) {
+    if ((error as { code?: unknown }).code !== "storage/object-not-found") throw error;
+  }
+};
+
+/** Runs after the order is saved, so it must never throw. */
+export const deletePaymentSlips = async (storage: FirebaseStorage, paths: string[]): Promise<void> => {
+  await Promise.all(paths.map(async (path) => {
+    try {
+      await deletePaymentSlip(storage, path);
+    } catch (error) {
+      console.warn("Could not delete payment slip:", error);
+    }
+  }));
+};
+
+/** Removes old files of this order that no payment uses, left by a closed tab or a failed delete. Never throws. */
+export const cleanupPaymentSlips = async (storage: FirebaseStorage, orderId: string, usedPaths: string[]): Promise<void> => {
+  try {
+    const { items } = await listAll(storageRef(storage, `${SLIP_FOLDER}/${orderId}`));
+    const isLeftover = ({ name, fullPath }: { name: string; fullPath: string }) =>
+      !usedPaths.includes(fullPath) && Date.now() - Number(name.split("_")[0]) > SLIP_LEFTOVER_AGE_MS;
+    await deletePaymentSlips(storage, items.filter(isLeftover).map((item) => item.fullPath));
+  } catch (error) {
+    console.warn("Could not check for unused payment slips:", error);
   }
 };

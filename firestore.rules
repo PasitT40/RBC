@@ -86,6 +86,38 @@ service cloud.firestore {
         && request.resource.data.created_at == resource.data.created_at;
     }
 
+    // Keep the bank codes and limits in step with app/utils/payments.ts.
+    function isValidBankAccount(data) {
+      return data.keys().hasOnly(['bank', 'name', 'last4', 'holder_name', 'holder_type',
+          'is_active', 'order', 'created_at', 'updated_at'])
+        && data.keys().hasAll(['bank', 'name', 'last4', 'holder_name', 'holder_type',
+          'is_active', 'order', 'created_at', 'updated_at'])
+        && data.bank in ['KBANK', 'SCB', 'BBL', 'KTB', 'BAY', 'TTB', 'GSB', 'BAAC',
+          'GHB', 'UOB', 'CIMBT', 'KKP', 'TISCO', 'LHB', 'CLICX', 'OTHER']
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 80
+        && (data.last4 == null
+          || (data.last4 is string && data.last4.matches('[0-9]{4}')))
+        && data.holder_name is string && data.holder_name.size() > 0
+        && data.holder_name.size() <= 120
+        && data.holder_type in ['PERSONAL', 'COMPANY']
+        && data.is_active is bool
+        && data.order is number
+        && data.updated_at == request.time;
+    }
+
+    // No delete: past payments refer to the account, so it is deactivated instead.
+    match /bank_accounts/{docId} {
+      allow read: if isOwner();
+      allow create: if isOwner()
+        && isValidBankAccount(request.resource.data)
+        && request.resource.data.created_at == request.time;
+      allow update: if isOwner()
+        && isValidBankAccount(request.resource.data)
+        && request.resource.data.created_at == resource.data.created_at
+        && request.resource.data.bank == resource.data.bank
+        && request.resource.data.holder_type == resource.data.holder_type;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

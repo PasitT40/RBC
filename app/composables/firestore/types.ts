@@ -145,16 +145,105 @@ export type CategoryBrandRecord = {
   updated_at?: unknown;
 };
 
+// bank_accounts/{id}: owner only. Keep the codes in step with isValidBankAccount() in firestore.rules.
+export type BankCode =
+  | "KBANK" | "SCB" | "BBL" | "KTB" | "BAY" | "TTB" | "GSB" | "BAAC"
+  | "GHB" | "UOB" | "CIMBT" | "KKP" | "TISCO" | "LHB" | "CLICX" | "OTHER";
+export type AccountHolderType = "PERSONAL" | "COMPANY";
+
+export type BankAccountInput = {
+  bank: BankCode; // cannot change after the account is created
+  name: string;
+  last4: string | null; // never the full account number
+  holder_name: string;
+  holder_type: AccountHolderType; // cannot change after the account is created
+  is_active: boolean;
+  order: number;
+};
+export type BankAccountPatch = Partial<Omit<BankAccountInput, "bank" | "holder_type">>;
+export type BankAccountRecord = BankAccountInput & { id: string; created_at?: unknown; updated_at?: unknown };
+
+export type PaymentMethod = "TRANSFER" | "CREDIT_CARD" | "COD" | "CASH";
+/** The customer pays the card issuer in instalments; the shop still receives one amount. */
+export type InstallmentMonths = 3 | 6 | 10;
+export type PaymentAccountSnapshot = Pick<BankAccountInput, "bank" | "name" | "last4" | "holder_name" | "holder_type">;
+
+export type OrderPayment = {
+  id: string; // unique within the order
+  method: PaymentMethod;
+  amount: number; // baht before the fee
+  fee: number; // baht, 0 = none entered; never taken out of profit
+  account_id: string | null; // null = cash, or not specified
+  account: PaymentAccountSnapshot | null; // null exactly when account_id is null
+  received_date: string | null; // YYYY-MM-DD, the shop's local day; null = not received yet
+  bank_deposit_id: string | null; // same value = arrived as one bank credit; not a reservation deposit
+  // Storage path of the customer's slip, never a download URL: that link would work without login.
+  slip_path: string | null;
+  installment_months?: InstallmentMonths; // CREDIT_CARD only; left out when the customer does not pay in instalments
+};
+export type OrderPaymentInput = Omit<OrderPayment, "bank_deposit_id" | "slip_path"> & {
+  /** true = this payment did not arrive with the rest of its bank deposit. Never stored. */
+  leaves_deposit?: boolean;
+};
+
+/** Written together or not at all. An order without them has no payment details recorded. */
+export type OrderPaymentFields = {
+  payments: OrderPayment[];
+  payment_months: string[]; // distinct YYYY-MM of received payments, for queries
+  has_pending_payment: boolean;
+  payments_rev: number; // starts at 1; compared before every edit
+};
+
+export type SaveOrderPaymentsInput = {
+  orderId: string;
+  expectedRev: number; // order.payments_rev ?? 0 as shown to the user
+  payments: OrderPaymentInput[];
+  previous: OrderPayment[]; // order.payments ?? [] as shown to the user; only used to recognise a save that already went through
+};
+
+export type SavePaymentSlipsInput = {
+  orderId: string;
+  expectedRev: number;
+  /** file = add or replace, null = remove */
+  slips: {
+    paymentId: string;
+    file: File | null;
+    /** Ends up in the stored file name, so that a save with a lost answer can be recognised. */
+    uploadKey?: string;
+  }[];
+};
+
+export type DeleteCancelledSlipInput = {
+  orderId: string;
+  paymentId: string;
+  path: string; // the slip the owner saw
+};
+
+export type ConfirmBankDepositInput = {
+  bankDepositId: string; // create once per dialog, so that a retry is recognised
+  accountId: string;
+  account: PaymentAccountSnapshot;
+  receivedDate: string;
+  totalFee: number;
+  /** To correct a saved deposit, send every member whose sale is still confirmed. */
+  targets: { orderId: string; expectedRev: number; paymentIds: string[] }[];
+};
+
+export type PaymentOrdersResult = { items: OrderRecord[]; truncated: boolean };
+
 // payload สำหรับยืนยันการขาย
 export type ConfirmSaleInput = {
   productId: string;
   sold_price: number;
   sold_channel: string;
   sold_at?: Date;
+  /** Becomes the order id. Create once per dialog, so that a retry is recognised. */
   idempotencyKey?: string;
+  /** Left out = the order is written without any payment field. */
+  payments?: OrderPaymentInput[];
 };
 
-export type OrderRecord = {
+export type OrderRecord = Partial<OrderPaymentFields> & {
   id: string;
   status: OrderStatus;
   product_id: string;

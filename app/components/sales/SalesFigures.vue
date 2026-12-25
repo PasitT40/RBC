@@ -69,10 +69,11 @@ const figures = computed(() => FIGURES.map((figure) => {
 .up { color: var(--rbc-ok-text); background: var(--rbc-ok-bg); }
 .down { color: var(--rbc-danger-text); background: var(--rbc-danger-bg); }
 .flat { color: var(--rbc-ink-2); background: var(--rbc-surface-3); }
-@media (max-width: 1100px) {
+@media (max-width: 1240px) {
   .figure { padding: 14px; }
   .figure__value { font-size: 23px; }
 }
+@media (max-width: 860px) { .figure__value { font-size: 19px; } }
 @media (max-width: 720px) {
   .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .figure { padding: 12px 14px; }

@@ -299,7 +299,7 @@ defineExpose({ showErrors });
 .kv dt { color: var(--rbc-ink-3); }
 .kv dd { margin: 0; text-align: right; font-weight: 500; overflow-wrap: anywhere; }
 
-@media (max-width: 1100px) {
+@media (max-width: 1240px) {
   .form2 { grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; }
 }
 @media (max-width: 720px) {

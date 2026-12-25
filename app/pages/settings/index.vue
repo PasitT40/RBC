@@ -294,7 +294,7 @@ onBeforeUnmount(releaseAll);
 .credits .tools { margin-top: auto; border-top: 1px solid var(--rbc-line); padding-top: 6px; }
 .tools .delete { margin-left: auto; }
 
-@media (max-width: 1100px) { .banners li { grid-template-columns: 200px minmax(0, 1fr) auto; gap: 14px; } }
+@media (max-width: 1240px) { .banners li { grid-template-columns: 200px minmax(0, 1fr) auto; gap: 14px; } }
 @media (max-width: 720px) {
   .skeleton__image { width: 120px; height: 70px; }
   .slide, .section-head { padding: 12px 14px; }

@@ -53,6 +53,7 @@ const onClosed = () => {
     <component :is="form ? 'form' : 'div'" ref="panel" class="rbc-dialog" tabindex="-1" novalidate @submit.prevent="emit('submit')">
       <div class="rbc-dialog__head">
         <h2 :id="`${id}-title`" class="rbc-dialog__title">{{ title }}</h2>
+        <slot name="head" />
         <UiButton class="rbc-dialog__close" variant="ghost" size="sm" icon-only icon="mdi-close" aria-label="ปิด" :disabled="busy" @click="close" />
       </div>
       <div :id="`${id}-body`" class="rbc-dialog__body"><slot /></div>

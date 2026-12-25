@@ -32,12 +32,36 @@ const KNOWN_ERRORS: Record<string, string> = {
   "Subcategory name is required": "กรุณากรอกชื่อแบรนด์",
   "Brand image upload failed": "รูปแบรนด์อัปโหลดไม่สำเร็จ กรุณาลองใหม่อีกครั้ง",
   "Duplicate brand name in the selected category": "มีแบรนด์ชื่อนี้ในหมวดหมู่ที่เลือกแล้ว",
+  "Order is not confirmed": "การขายนี้ถูกยกเลิกไปแล้ว รีเฟรชหน้าแล้วลองใหม่",
+  "Payments have changed": "ข้อมูลรับเงินถูกแก้จากที่อื่นแล้ว รีเฟรชหน้าแล้วลองใหม่",
+  "Payment is already received": "มีรายการที่บันทึกว่ารับเงินแล้ว รีเฟรชหน้าแล้วเลือกใหม่",
+  "Payments do not match sold price": "ยอดรับเงินรวมต้องเท่ากับราคาขาย",
+  "Too many payments": "แบ่งจ่ายได้ไม่เกิน 10 ก้อนต่อหนึ่งการขาย",
+  "Invalid payment id": "ข้อมูลรับเงินไม่ถูกต้อง ปิดกล่องแล้วเปิดใหม่อีกครั้ง",
+  "Invalid payment method": "กรุณาเลือกวิธีรับเงิน",
+  "Invalid installment": "จำนวนเดือนที่ผ่อนไม่ถูกต้อง เลือก 3, 6 หรือ 10 เดือน และใช้กับบัตรเครดิตเท่านั้น",
+  "Invalid payment amount": "จำนวนเงินต้องมากกว่า 0",
+  "Invalid payment fee": "ค่าธรรมเนียมต้องไม่ติดลบและไม่เกินยอดรับเงิน",
+  "Invalid payment date": "วันที่เงินเข้าไม่ถูกต้อง และต้องไม่เกินวันนี้",
+  "Invalid cash payment": "เงินสดต้องมีวันที่รับเงิน และไม่ต้องเลือกบัญชีหรือใส่ค่าธรรมเนียม",
+  "Invalid bank account": "ข้อมูลบัญชีรับเงินไม่ครบหรือไม่ถูกต้อง",
+  "Bank account not found": "ไม่พบบัญชีรับเงินนี้ รีเฟรชหน้าแล้วลองใหม่",
+  "Bank account already saved": "บัญชีนี้บันทึกไว้แล้วตั้งแต่ครั้งแรก เปลี่ยนธนาคารหรือประเภทบัญชีไม่ได้ ปิดกล่องนี้แล้วตรวจที่รายการบัญชี",
+  "Invalid deposit selection": "กรุณาเลือกรายการที่เงินเข้าอย่างน้อย 1 รายการ",
+  "Too many orders in one deposit": "ยืนยันเงินเข้าได้ครั้งละไม่เกิน 50 การขาย",
+  "Slip image cannot be read": "เปิดรูปสลิปนี้ไม่ได้ ใช้ไฟล์ JPG, PNG หรือ WebP",
+  "Slip image is too large": "รูปสลิปใหญ่เกิน 5 MB",
+  "Slip not found": "ไม่พบรูปสลิปนี้",
+  "Payment period is too long": "เลือกช่วงเวลาได้ไม่เกิน 12 เดือน",
   "fromMonth must be <= toMonth": "เดือนเริ่มต้นต้องไม่อยู่หลังเดือนสิ้นสุด",
 };
 
 const KNOWN_PATTERNS: Array<[RegExp, string]> = [
   [/must be in YYYY-MM format$/, "รูปแบบเดือนไม่ถูกต้อง"],
   [/^Unsupported product status/, "สถานะสินค้านี้ใช้กับการทำรายการนี้ไม่ได้"],
+  [/^storage\/object-not-found$/, "ไม่พบรูปสลิปนี้"],
+  [/^storage\/(unauthorized|unauthenticated)$/, "บัญชีนี้ไม่มีสิทธิ์เปิดหรือแก้ไฟล์นี้ ลองออกจากระบบแล้วเข้าใหม่"],
+  [/^storage\/retry-limit-exceeded$/, "เชื่อมต่ออินเทอร์เน็ตไม่ได้ กรุณาตรวจสอบสัญญาณแล้วลองใหม่"],
   [/Missing or insufficient permissions/i, "บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้ ลองออกจากระบบแล้วเข้าใหม่"],
   [/client is offline|network-request-failed|Failed to fetch|^(firestore\/)?unavailable$/i, "เชื่อมต่ออินเทอร์เน็ตไม่ได้ กรุณาตรวจสอบสัญญาณแล้วลองใหม่"],
 ];
@@ -65,30 +89,42 @@ export function useAppToast() {
     return fallback;
   };
 
-  // มือถือมีแถบบันทึกและปุ่มของกล่องอยู่ล่างจอ ข้อความจึงขึ้นด้านบนแทนเพื่อไม่ให้บังปุ่ม
-  const isPhone = () => window.matchMedia("(max-width: 720px)").matches;
+  // มือถือมีแถบบันทึกอยู่ล่างจอ และกล่องมีปุ่มอยู่ด้านล่าง ข้อความจึงขึ้นด้านบนแทนเพื่อไม่ให้บังปุ่ม
+  const isTop = () => window.matchMedia("(max-width: 720px)").matches || Boolean(document.querySelector(".v-overlay--active .rbc-dialog"));
 
+  /** คืนฟังก์ชันสำหรับซ่อนข้อความนี้ก่อนหมดเวลา */
   const show = (kind: "success" | "error" | "warning", message: string, icon: string, action?: ToastAction) => {
-    toast[kind]({
-      title: "",
-      message: toSafeHtml(message),
-      icon: `mdi ${icon}`,
-      position: isPhone() ? "topCenter" : "bottomCenter",
-      // ข้อความที่ต้องอ่านหรือกดต่อต้องค้างนานกว่าข้อความสำเร็จ
-      timeout: action ? 12000 : kind === "success" ? 3500 : 7000,
-      ...(action
-        ? {
-            buttons: [[
-              `<button type="button">${toSafeHtml(action.label)}</button>`,
-              (instance: any, element: any) => {
-                instance.hide({}, element);
-                action.run();
-              },
-              false,
-            ]],
-          }
-        : {}),
-    } as any);
+    let element: HTMLDivElement | null = null;
+    let isHidden = false;
+    // รอให้กล่องที่เพิ่งสั่งปิดปิดก่อน จึงจะรู้ว่ายังมีกล่องเปิดอยู่หรือไม่
+    void nextTick(() => {
+      if (isHidden) return;
+      toast[kind]({
+        onOpening: (_settings: unknown, opened: HTMLDivElement) => { element = opened; },
+        title: "",
+        message: toSafeHtml(message),
+        icon: `mdi ${icon}`,
+        position: isTop() ? "topCenter" : "bottomCenter",
+        // ข้อความที่ต้องอ่านหรือกดต่อต้องค้างนานกว่าข้อความสำเร็จ
+        timeout: action ? 12000 : kind === "success" ? 3500 : 7000,
+        ...(action
+          ? {
+              buttons: [[
+                `<button type="button">${toSafeHtml(action.label)}</button>`,
+                (instance: any, element: any) => {
+                  instance.hide({}, element);
+                  action.run();
+                },
+                false,
+              ]],
+            }
+          : {}),
+      } as any);
+    });
+    return () => {
+      isHidden = true;
+      if (element?.isConnected && !element.classList.contains("iziToast-closing")) toast.hide({}, element);
+    };
   };
 
   const success = (message: string, action?: ToastAction) => show("success", message, "mdi-check", action);
@@ -97,7 +133,7 @@ export function useAppToast() {
   /** ถ้าส่ง fallback มาด้วย จะขึ้นต้นด้วยสิ่งที่ทำไม่สำเร็จ แล้วตามด้วยสาเหตุ */
   const error = (input: unknown, fallback?: string) => {
     const reason = resolveErrorMessage(input, fallback);
-    show("error", fallback && reason !== fallback ? `${fallback}: ${reason}` : reason, "mdi-alert-circle-outline");
+    return show("error", fallback && reason !== fallback ? `${fallback}: ${reason}` : reason, "mdi-alert-circle-outline");
   };
 
   return { success, warning, error, resolveErrorMessage };

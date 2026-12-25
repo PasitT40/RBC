@@ -85,7 +85,11 @@ const save = async (withDetails = true) => {
       : (await setReserved(item.id, details ?? undefined)).reservationId;
 
     if (previousId !== reservationId) props.reservations.remove(previousId);
-    if (reservationId && details) props.reservations.put({ id: reservationId, product_id: item.id, ...details });
+    if (reservationId && details) {
+      // วันที่มัดจำตอนขายมาจาก created_at จึงต้องตรงกับที่บันทึกจริง: เลขเดิมคือแก้ของเดิม เลขใหม่คือเพิ่งสร้าง
+      const createdAt = reservationId === previousId ? props.reservations.records.value.get(reservationId)?.created_at : new Date();
+      props.reservations.put({ id: reservationId, product_id: item.id, ...details, created_at: createdAt });
+    }
     emit("changed", item.id, isEditing.value
       ? { reservation_id: reservationId }
       : { status: "RESERVED", reservation_id: reservationId, updated_at: new Date() });

@@ -13,7 +13,7 @@
 .rbc-savebar__inner { display: flex; align-items: center; gap: 10px; max-width: 1124px; }
 .rbc-savebar__status { display: flex; align-items: center; gap: 6px; min-width: 0; margin-right: auto; font-size: 13px; color: var(--rbc-ink-3); }
 .rbc-savebar__status .is-dirty { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--rbc-warn-text); }
-@media (max-width: 1100px) { .rbc-savebar { margin: 20px -20px 0; padding: 12px 20px; } }
+@media (max-width: 1240px) { .rbc-savebar { margin: 20px -20px 0; padding: 12px 20px; } }
 @media (max-width: 720px) {
   .rbc-savebar { margin: 16px -16px 0; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); }
   .rbc-page--nav .rbc-savebar { bottom: calc(65px + env(safe-area-inset-bottom)); padding-bottom: 10px; }

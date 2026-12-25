@@ -363,6 +363,7 @@ table.rbc-t { width: 100%; border-collapse: collapse; font-size: 14px; }
 .rbc-dialog__head { display: flex; align-items: center; gap: 12px; padding: 16px 20px 12px; }
 .rbc-dialog__title { font-size: 18px; font-weight: 600; line-height: 1.4; }
 .rbc-dialog__close { margin-left: auto; }
+.rbc-dialog__head > * + * + .rbc-dialog__close { margin-left: 0; }
 .rbc-dialog__body { padding: 4px 20px 20px; display: grid; gap: 16px; overflow-y: auto; }
 .rbc-dialog__foot { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--rbc-line); }
 .rbc-dialog__foot .rbc-grow { margin-right: auto; }
@@ -386,7 +387,7 @@ table.rbc-t { width: 100%; border-collapse: collapse; font-size: 14px; }
 
 /* ===== responsive ===== */
 .rbc-side__link .rbc-short { display: none; }
-@media (max-width: 1100px) {
+@media (max-width: 1240px) {
   .rbc-shell { grid-template-columns: 72px minmax(0, 1fr); }
   .rbc-side { padding: 12px 8px; align-items: stretch; }
   .rbc-side__brand { padding: 4px 0 12px; justify-content: center; }
@@ -459,7 +460,7 @@ a.rbc-btn { text-decoration: none; }
 .rbc-profile .rbc-profile__mail-icon { color: var(--rbc-side-ink-2); flex: none; }
 .rbc-top__text { min-width: 0; }
 .rbc-only-phone { display: none; }
-@media (max-width: 1100px) { .rbc-profile .rbc-profile__mail-icon { display: none; } }
+@media (max-width: 1240px) { .rbc-profile .rbc-profile__mail-icon { display: none; } }
 @media (max-width: 720px) { .rbc-only-phone { display: block; } .rbc-page--form { padding-bottom: 0; } .rbc-page--nav { padding-bottom: calc(65px + env(safe-area-inset-bottom)); } }
 
 .rbc-busy { display: flex; align-items: center; gap: 12px; padding: 16px 20px; font-weight: 600; background: var(--rbc-surface); color: var(--rbc-ink); border-radius: var(--rbc-r-lg); box-shadow: var(--rbc-shadow-pop); }
@@ -542,5 +543,7 @@ html[data-theme="dark"] .iziToast .iziToast-close { filter: none; }
 
 @media (max-width: 720px) {
   .rbc-sheet .rbc-menu__head b { max-width: none; white-space: normal; }
+  .iziToast .iziToast-buttons > button { min-width: 44px; min-height: 44px; }
+  .iziToast > .iziToast-close { width: 44px !important; min-height: 44px; }
   .iziToast-wrapper-topCenter { padding: calc(8px + env(safe-area-inset-top)) 16px 0 !important; }
 }

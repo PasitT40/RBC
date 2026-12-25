@@ -15,7 +15,7 @@ import { PRODUCT_STATUS_META, type ProductDisplayStatus } from "~/utils/productS
 import { toLocalDate } from "~/utils/salesPeriod";
 
 const { getAllProducts, toggleShow, deleteProduct, restoreProduct } = useProductsFirestore();
-const { undoSale } = useOrdersFirestore();
+const { getOrder, undoSale } = useOrdersFirestore();
 const { releaseReservation } = useReservationsFirestore();
 const toast = useAppToast();
 const { isPhone, isCompact } = useViewport();
@@ -158,7 +158,7 @@ const SHOW_OPTIONS: Option[] = [{ value: "1", label: "แสดงบนหน�
 
 const selects = computed(() => [
   { key: "category" as const, label: "หมวดหมู่", all: "ทั้งหมด", options: categoryOptions.value },
-  { key: "brand" as const, label: "แบรนด์", all: filters.value.category ? "ทุกแบรนด์ในหมวด" : "ทั้งหมด", options: brandOptions.value },
+  { key: "brand" as const, label: "แบรนด์", all: "ทั้งหมด", options: brandOptions.value },
   { key: "age" as const, label: "อายุสต็อก", all: "ทั้งหมด", options: AGE_OPTIONS },
   { key: "show" as const, label: "หน้าเว็บ", all: "ทั้งหมด", options: SHOW_OPTIONS },
 ]);
@@ -277,9 +277,25 @@ type RowAction = "delete" | "undo" | "restore";
 const confirmTarget = ref<{ action: RowAction; item: ProductRecord } | null>(null);
 const confirmOpen = ref(false);
 const confirmLoading = ref(false);
+/** unknown = ยังโหลดไม่ได้ ต้องไม่ทำให้ยกเลิกการขายไม่ได้ */
+type UndonePayments = "none" | "some" | "slips" | "unknown";
+const undonePayments = ref<UndonePayments>("none");
+const checkUndonePayments = async (item: ProductRecord) => {
+  undonePayments.value = "none";
+  if (!item.sold_ref) return;
+  let found: UndonePayments = "unknown";
+  try {
+    const { payments = [] } = await getOrder(item.sold_ref);
+    found = payments.some((payment) => payment.slip_path) ? "slips" : payments.length ? "some" : "none";
+  } catch (error) {
+    console.error("โหลดข้อมูลรับเงินของการขายนี้ไม่สำเร็จ", error);
+  }
+  if (confirmTarget.value?.item.id === item.id) undonePayments.value = found;
+};
 const askConfirm = (action: RowAction, item: ProductRecord) => {
   confirmTarget.value = { action, item };
   confirmOpen.value = true;
+  if (action === "undo") void checkUndonePayments(item);
 };
 
 const undoneStatus = computed(() => confirmTarget.value?.item.last_status_before_sold ?? "ACTIVE");
@@ -382,7 +398,7 @@ const deleteLeftovers = async () => {
         @change="onSelect(select.key, $event)"
       >
         <option value="">{{ select.label }}: {{ select.all }}</option>
-        <option v-for="option in select.options" :key="option.value" :value="option.value">{{ select.label }}: {{ option.label }}</option>
+        <option v-for="option in select.options" :key="option.value" :value="option.value">{{ option.label }}</option>
       </select>
       <UiButton icon="mdi-tune-variant" aria-haspopup="menu" @click="filterMenu = $event.currentTarget as HTMLElement">{{ filterMenuLabel }}</UiButton>
     </div>
@@ -551,6 +567,7 @@ const deleteLeftovers = async () => {
         <template v-else-if="confirmTarget.action === 'undo'">
           จะกลับเป็นสถานะ "{{ PRODUCT_STATUS_META[undoneStatus].label }}" และยอดขาย <b>{{ formatMoney(confirmTarget.item.sold_price) }} บาท</b> พร้อมกำไรของรายการนี้จะถูกหักออกจากรายงาน
           <template v-if="undoneStatus === 'RESERVED'"><br>ข้อมูลผู้จองเดิมถูกลบไปแล้วตอนบันทึกการขาย กรอกใหม่ได้ที่ "ข้อมูลการจอง"</template>
+          <template v-if="undonePayments !== 'none'"><br>{{ undonePayments === "unknown" ? "ถ้าบันทึกรับเงินไว้ " : "" }}เงินที่รับไว้จะถูกตัดออกจากยอดเงินเข้าบัญชี<template v-if="undonePayments === 'slips'"><br>สลิปยังอยู่ ลบได้ที่ รายงาน › เงินเข้าบัญชี</template><br>ถ้าขายชิ้นนี้อีกครั้ง ต้องบันทึกรับเงินใหม่</template>
         </template>
         <template v-else>จะกลับมาอยู่ในรายการสินค้าแบบซ่อนจากหน้าเว็บ ต้องเปิดแสดงบนหน้าเว็บเองอีกครั้ง</template>
       </template>
@@ -604,14 +621,10 @@ const deleteLeftovers = async () => {
 .filter-panel { display: grid; gap: 14px; padding: 6px 10px 10px; }
 .filter-panel__foot { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
-@media (min-width: 1101px) and (max-width: 1240px) {
-  .filters { grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(0, 1fr)); }
-  .filters > .rbc-btn { grid-column: 1 / -1; justify-self: end; }
-}
-@media (max-width: 1100px) {
+@media (max-width: 1240px) {
   .filters { grid-template-columns: minmax(0, 1.6fr) repeat(2, minmax(0, 1fr)) auto; }
-  .c-updated { display: none; }
 }
+@media (max-width: 1340px) { .c-updated { display: none; } }
 @media (max-width: 720px) {
   .toolbar { position: sticky; top: 56px; z-index: 15; margin: 0 -16px 10px; background: var(--rbc-bg); }
   .toolbar .rbc-tabs { padding: 0 12px; }

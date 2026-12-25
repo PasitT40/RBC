@@ -366,15 +366,19 @@ onMounted(() => loadPageData());
 .tags span { padding: 1px 7px; border-radius: var(--rbc-r-sm); background: var(--rbc-surface-3); color: var(--rbc-ink-2); font-size: 12px; }
 .usage-effect { margin-top: 14px; }
 
-@media (max-width: 1100px) {
+@media (max-width: 1340px) { .col-wide { display: none; } }
+@media (max-width: 1240px) {
   .layout { grid-template-columns: 260px minmax(0, 1fr); }
-  .col-wide { display: none; }
   .cell-name b { max-width: 150px; }
 }
-@media (max-width: 720px) {
+/* แท็บเล็ก: รายการหมวดเป็นช่องเลือก ตารางแบรนด์จึงกว้างพอให้เห็นปุ่มแก้และลบ */
+@media (max-width: 900px) {
   .phone-select { display: grid; margin-bottom: 12px; }
   .layout { grid-template-columns: minmax(0, 1fr); }
   .list { display: none; }
+  .cell-actions :deep(.rbc-btn) { width: 44px; height: 44px; }
+}
+@media (max-width: 720px) {
   .head, .tools { padding: 12px 14px; }
   .head__actions { width: 100%; }
   .head__actions > :first-child { margin-right: auto; }
