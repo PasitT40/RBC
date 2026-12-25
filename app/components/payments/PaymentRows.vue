@@ -202,7 +202,7 @@ const totalTone = computed(() => (price.value !== undefined && !amounts.value.di
 .pay__head .rbc-badge { margin-left: auto; }
 .pay__line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 13px; line-height: 1.5; color: var(--rbc-ink-2); }
 .pay__line .rbc-link { justify-content: center; min-width: 44px; font-size: 13px; }
-.pay__months { display: grid; gap: 4px; min-width: 0; }
+.pay__months { display: grid; min-width: 0; margin: -6px 0 -2px; }
 .pay__split { margin-left: auto; }
 .pay__warn { display: flex; align-items: flex-start; gap: 6px; font-size: 12.5px; font-weight: 600; line-height: 1.5; color: var(--rbc-warn-text); }
 .pay__warn .rbc-link { font-size: 12.5px; }
