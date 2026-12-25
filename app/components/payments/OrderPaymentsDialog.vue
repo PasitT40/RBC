@@ -94,9 +94,16 @@ const onClosed = () => {
   openId += 1;
   payments.reset();
 };
+/** ปุ่มปิดอยู่ติดกับปุ่มคัดลอก กดพลาดแล้วสิ่งที่แก้ไว้ต้องไม่หาย */
+const isLeaveConfirmOpen = ref(false);
 const close = () => {
   if (isUploadStep.value) upload.later();
+  else if (hasUnsavedChanges.value && conflict.value !== "cancelled") isLeaveConfirmOpen.value = true;
   else isOpen.value = false;
+};
+const leave = () => {
+  isLeaveConfirmOpen.value = false;
+  isOpen.value = false;
 };
 
 const publish = (fields: OrderPaymentFields) => {
@@ -278,6 +285,15 @@ const onDepositSaved = async ({ orderIds, receivedDate, depositId }: { orderIds:
       </template>
     </template>
   </UiDialog>
+  <ConfirmDialog
+    :model-value="isLeaveConfirmOpen"
+    title="ออกโดยไม่บันทึก?"
+    text="ข้อมูลรับเงินที่แก้ไว้ยังไม่ได้บันทึก ถ้าออกตอนนี้ข้อมูลจะหายไป"
+    confirm-label="ออกโดยไม่บันทึก"
+    cancel-label="แก้ต่อ"
+    @confirm="leave"
+    @cancel="isLeaveConfirmOpen = false"
+  />
   <DepositDialog ref="depositDialog" :bank-accounts="bankAccounts" @saved="onDepositSaved" @reload="reload" />
 </template>
 

@@ -165,7 +165,7 @@ const totalTone = computed(() => (price.value !== undefined && !amounts.value.di
               <span v-if="row.isDateGuess && !invalid" class="rbc-hint rbc-text-warn part__guess">มาจากวันที่บันทึกการจอง ตรวจว่าตรงกับวันรับมัดจำ</span>
             </UiField>
             <div v-else class="rbc-hint part__full">ยืนยันเมื่อเงินเข้าได้ที่หน้ารายงาน › เงินเข้าบัญชี</div>
-            <UiField v-if="showsFee(row)" v-slot="{ id, describedBy, invalid }" label="ค่าธรรมเนียมที่ถูกหัก (ถ้ามี)" :error="errors.rows[row.id]?.fee" hint="ไม่หักจากกำไร">
+            <UiField v-if="showsFee(row)" v-slot="{ id, describedBy, invalid }" label="ค่าธรรมเนียมที่ถูกหัก (ถ้ามี)" :error="errors.rows[row.id]?.fee" :hint="depositOf(row) ? 'ส่วนแบ่งจากค่าธรรมเนียมรวมของเงินก้อนนี้ ไม่หักจากกำไร' : 'ไม่หักจากกำไร'">
               <div class="rbc-inwrap">
                 <input :id="id" class="rbc-input rbc-num part__money" type="text" inputmode="decimal" autocomplete="off" placeholder="0" :value="row.fee" :aria-invalid="invalid" :aria-describedby="describedBy" @input="setFee(row, ($event.target as HTMLInputElement).value)">
                 <span class="rbc-suffix">บาท</span>
