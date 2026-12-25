@@ -53,5 +53,6 @@ const meta = computed(() => [props.product.category_name, props.product.brand_na
 .p-sku { color: var(--rbc-ink-2); }
 .is-deleted .p-name { color: var(--rbc-ink-2); text-decoration: line-through; }
 .is-deleted .rbc-vf { opacity: .55; }
-@media (max-width: 1100px) { .c-updated { display: none; } }
+/* แถบข้างกินที่ไป จอ 1280 จึงต้องซ่อนคอลัมน์นี้ ไม่งั้นปุ่มท้ายแถวหลุดขอบ */
+@media (max-width: 1340px) { .c-updated { display: none; } }
 </style>

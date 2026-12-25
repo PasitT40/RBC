@@ -21,8 +21,8 @@ const info = computed(() => describeOrderPayments(props.order, props.accounts));
 
 <style scoped>
 .cell { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; max-width: 100%; gap: 1px; align-content: center; min-height: 44px; padding: 0; border: 0; background: none; text-align: left; font-size: 13.5px; line-height: 1.4; white-space: nowrap; }
-.cell__main { max-width: 100%; overflow: hidden; text-overflow: ellipsis; text-decoration: underline; text-decoration-color: var(--rbc-line-strong); text-underline-offset: 3px; }
-.cell:hover .cell__main { max-width: 100%; overflow: hidden; text-overflow: ellipsis; text-decoration-color: currentColor; }
+.cell__main { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-width: 100%; overflow: hidden; white-space: normal; text-decoration: underline; text-decoration-color: var(--rbc-line-strong); text-underline-offset: 3px; }
+.cell:hover .cell__main { text-decoration-color: currentColor; }
 .cell__main--missing { font-weight: 600; color: var(--rbc-accent-text); }
 .cell__sub { display: flex; gap: 8px; font-size: 12.5px; color: var(--rbc-ink-3); }
 .cell__sub > span { display: inline-flex; align-items: center; gap: 3px; }

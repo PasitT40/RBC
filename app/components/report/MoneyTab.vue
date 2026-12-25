@@ -265,7 +265,7 @@ const exportCsv = () => {
 .divider td { padding-top: 6px; padding-bottom: 6px; background: var(--rbc-surface-2); font-size: 12.5px; font-weight: 600; color: var(--rbc-ink-3); }
 .foot { padding: 12px 20px; border-top: 1px solid var(--rbc-line); font-size: 13px; line-height: 1.6; color: var(--rbc-ink-2); }
 .phone { display: none; margin: 0; padding: 0; list-style: none; }
-@media (max-width: 1100px) {
+@media (max-width: 1240px) {
   .figure { padding: 14px; }
   .figure__value { font-size: 23px; }
 }

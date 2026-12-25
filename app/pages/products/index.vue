@@ -621,14 +621,10 @@ const deleteLeftovers = async () => {
 .filter-panel { display: grid; gap: 14px; padding: 6px 10px 10px; }
 .filter-panel__foot { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
-@media (min-width: 1101px) and (max-width: 1240px) {
-  .filters { grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(0, 1fr)); }
-  .filters > .rbc-btn { grid-column: 1 / -1; justify-self: end; }
-}
-@media (max-width: 1100px) {
+@media (max-width: 1240px) {
   .filters { grid-template-columns: minmax(0, 1.6fr) repeat(2, minmax(0, 1fr)) auto; }
-  .c-updated { display: none; }
 }
+@media (max-width: 1340px) { .c-updated { display: none; } }
 @media (max-width: 720px) {
   .toolbar { position: sticky; top: 56px; z-index: 15; margin: 0 -16px 10px; background: var(--rbc-bg); }
   .toolbar .rbc-tabs { padding: 0 12px; }

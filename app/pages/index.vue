@@ -180,7 +180,7 @@ onMounted(() => {
   .todo-loading { grid-template-columns: repeat(3, 1fr); }
   .todo-loading > div:first-child { grid-column: 1 / -1; }
 }
-@media (max-width: 1100px) { .two { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1240px) { .two { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 720px) {
   .sechead > .rbc-seg { display: flex; width: 100%; margin: 4px 0 0; }
   .sechead > .rbc-seg button { flex: 1; justify-content: center; padding: 0 4px; }

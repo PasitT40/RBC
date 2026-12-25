@@ -366,9 +366,9 @@ onMounted(() => loadPageData());
 .tags span { padding: 1px 7px; border-radius: var(--rbc-r-sm); background: var(--rbc-surface-3); color: var(--rbc-ink-2); font-size: 12px; }
 .usage-effect { margin-top: 14px; }
 
-@media (max-width: 1100px) {
+@media (max-width: 1340px) { .col-wide { display: none; } }
+@media (max-width: 1240px) {
   .layout { grid-template-columns: 260px minmax(0, 1fr); }
-  .col-wide { display: none; }
   .cell-name b { max-width: 150px; }
 }
 @media (max-width: 720px) {

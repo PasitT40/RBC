@@ -1,6 +1,6 @@
 /** จุดตัดหน้าจอต้องตรงกับ media query ใน main.css */
 const PHONE_QUERY = "(max-width: 720px)";
-const COMPACT_QUERY = "(max-width: 1100px)";
+const COMPACT_QUERY = "(max-width: 1240px)";
 
 let isListening = false;
 
