@@ -95,15 +95,19 @@ const onClosed = () => {
   payments.reset();
 };
 /** ปุ่มปิดอยู่ติดกับปุ่มคัดลอก กดพลาดแล้วสิ่งที่แก้ไว้ต้องไม่หาย */
-const isLeaveConfirmOpen = ref(false);
+const isCloseConfirmOpen = ref(false);
 const close = () => {
   if (isUploadStep.value) upload.later();
-  else if (hasUnsavedChanges.value && conflict.value !== "cancelled") isLeaveConfirmOpen.value = true;
+  else if (canLoseChanges()) isCloseConfirmOpen.value = true;
   else isOpen.value = false;
 };
-const leave = () => {
-  isLeaveConfirmOpen.value = false;
-  isOpen.value = false;
+const canLoseChanges = () => isOpen.value && !isUploadStep.value && conflict.value !== "cancelled" && hasUnsavedChanges.value;
+/** ปุ่มย้อนกลับของมือถือออกจากทั้งหน้า ไม่ผ่าน close() */
+const { leaveDialogOpen, settleLeave } = useUnsavedChangesGuard(canLoseChanges);
+const settleClose = (isLeaving: boolean) => {
+  isCloseConfirmOpen.value = false;
+  if (isLeaving) isOpen.value = false;
+  if (leaveDialogOpen.value) settleLeave(isLeaving);
 };
 
 const publish = (fields: OrderPaymentFields) => {
@@ -235,14 +239,13 @@ const onDepositSaved = async ({ orderIds, receivedDate, depositId }: { orderIds:
     }
     // ช่องอื่นที่แก้ค้างไว้ต้องยังอยู่ เปลี่ยนเฉพาะก้อนที่เพิ่งแก้
     order.value = latest;
-    const wasUntouched = payments.isUntouched();
     for (const row of payments.rows.value) {
       const payment = latest.payments?.find((item) => item.id === row.id);
       if (!payment || !row.depositId || payment.bank_deposit_id !== row.depositId) continue;
       const fresh = rowFromPayment(payment);
       Object.assign(row, { accountId: fresh.accountId, savedAccount: fresh.savedAccount, date: fresh.date, fee: fresh.fee });
     }
-    if (wasUntouched) payments.markUntouched();
+    if (JSON.stringify(payments.rows.value) === JSON.stringify((latest.payments ?? []).map(rowFromPayment))) payments.markUntouched();
     loadDeposits(latest);
   } catch (error) {
     // บันทึกทั้งก้อนสำเร็จแล้ว แต่กล่องนี้ยังถือข้อมูลเก่า
@@ -286,13 +289,13 @@ const onDepositSaved = async ({ orderIds, receivedDate, depositId }: { orderIds:
     </template>
   </UiDialog>
   <ConfirmDialog
-    :model-value="isLeaveConfirmOpen"
+    :model-value="isCloseConfirmOpen || leaveDialogOpen"
     title="ออกโดยไม่บันทึก?"
     text="ข้อมูลรับเงินที่แก้ไว้ยังไม่ได้บันทึก ถ้าออกตอนนี้ข้อมูลจะหายไป"
     confirm-label="ออกโดยไม่บันทึก"
     cancel-label="แก้ต่อ"
-    @confirm="leave"
-    @cancel="isLeaveConfirmOpen = false"
+    @confirm="settleClose(true)"
+    @cancel="settleClose(false)"
   />
   <DepositDialog ref="depositDialog" :bank-accounts="bankAccounts" @saved="onDepositSaved" @reload="reload" />
 </template>
