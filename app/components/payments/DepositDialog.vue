@@ -35,6 +35,8 @@ let bankDepositId = "";
 let isResultUnknown = false;
 /** ไม่ได้แก้ช่องนี้ ต้องไม่เฉลี่ยค่าธรรมเนียมของแต่ละรายการใหม่ */
 let openedExtraCost = 0;
+/** เคยส่งค่าใหม่ไปแล้วและอาจบันทึกสำเร็จ แก้กลับเป็นค่าเดิมจึงต้องส่งด้วย */
+let hasSentExtraCost = false;
 
 const sum = (pick: (payment: OrderPayment) => number) => items.value.reduce((total, { payment }) => total + toSatang(pick(payment)), 0) / 100;
 const total = computed(() => sum((payment) => payment.amount));
@@ -68,6 +70,7 @@ const open = (selected: DepositItem[], editingDepositId = "") => {
   const savedExtraCost = sum((payment) => payment.extra_cost ?? 0);
   form.extraCost = savedExtraCost ? String(savedExtraCost) : "";
   openedExtraCost = savedExtraCost;
+  hasSentExtraCost = false;
   isOpen.value = true;
 };
 defineExpose({ open });
@@ -95,8 +98,9 @@ const save = async () => {
     : actual.value !== undefined && toSatang(actual.value) > toSatang(total.value) ? `ยอดที่เข้าจริงต้องไม่เกิน${isEditing.value ? "ยอดเต็ม" : "ยอดที่รอ"} ${formatMoney(total.value)} บาท`
       : Number.isNaN(actual.value) ? MONEY_FORMAT_HINT : "กรุณากรอกยอดที่เข้าบัญชีจริง";
   const extraCost = parseMoney(form.extraCost) ?? 0;
+  const sendsExtraCost = hasSentExtraCost || toSatang(extraCost) !== toSatang(openedExtraCost);
   errors.extraCost = !Number.isSafeInteger(toSatang(extraCost)) ? MONEY_FORMAT_HINT
-    : isMany.value && toSatang(extraCost) > toSatang(total.value) ? "ค่าธรรมเนียมรวมต้องไม่เกินยอดเงินทั้งก้อน" : "";
+    : sendsExtraCost && isMany.value && toSatang(extraCost) > toSatang(total.value) ? "ค่าธรรมเนียมรวมต้องไม่เกินยอดเงินทั้งก้อน" : "";
   if (!account || errors.date || errors.actual || errors.extraCost) {
     await nextTick();
     panel.value?.querySelector<HTMLElement>(".rbc-err input, .rbc-err select")?.focus();
@@ -113,8 +117,9 @@ const save = async () => {
 
   hideLastError();
   isSaving.value = true;
+  hasSentExtraCost = sendsExtraCost;
   try {
-    await confirmBankDeposit({ bankDepositId, accountId: form.accountId, account, receivedDate: form.date, totalFee: fee.value, ...(!isResultUnknown && toSatang(extraCost) === toSatang(openedExtraCost) ? {} : { totalExtraCost: extraCost }), targets: [...targets.values()] });
+    await confirmBankDeposit({ bankDepositId, accountId: form.accountId, account, receivedDate: form.date, totalFee: fee.value, ...(sendsExtraCost ? { totalExtraCost: extraCost } : {}), targets: [...targets.values()] });
     isOpen.value = false;
     toast.success(isEditing.value ? `แก้เงินทั้งก้อนแล้ว ${items.value.length} รายการ`
       : isMany.value ? `ยืนยันเงินเข้าแล้ว ${items.value.length} รายการ นับเป็น 1 ครั้ง` : "ยืนยันเงินเข้าแล้ว");
