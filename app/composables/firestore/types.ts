@@ -172,13 +172,14 @@ export type OrderPayment = {
   id: string; // unique within the order
   method: PaymentMethod;
   amount: number; // baht before the fee
-  fee: number; // baht, 0 = none entered; never taken out of profit
+  fee: number; // baht kept by the bank or courier before the money arrives, 0 = none entered
   account_id: string | null; // null = cash, or not specified
   account: PaymentAccountSnapshot | null; // null exactly when account_id is null
   received_date: string | null; // YYYY-MM-DD, the shop's local day; null = not received yet
   bank_deposit_id: string | null; // same value = arrived as one bank credit; not a reservation deposit
   // Storage path of the customer's slip, never a download URL: that link would work without login.
   slip_path: string | null;
+  extra_cost?: number; // baht the shop pays itself (postage, fuel); any method; never changes the money that arrives; left out when 0
   installment_months?: InstallmentMonths; // CREDIT_CARD only; left out when the customer does not pay in instalments
 };
 export type OrderPaymentInput = Omit<OrderPayment, "bank_deposit_id" | "slip_path"> & {

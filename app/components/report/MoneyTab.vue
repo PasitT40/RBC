@@ -89,7 +89,7 @@ const figures = computed(() => {
   return [
     { label: "เงินเข้าบัญชี (สุทธิ)", value: isReady ? totals.value.net : null, unit: "บาท", note: "หลังหักค่าธรรมเนียม" },
     { label: "จำนวนครั้งที่เงินเข้า", value: isReady ? totals.value.credits : null, unit: "ครั้ง", note: "เงินก้อนเดียวนับ 1 ครั้ง" },
-    { label: "ค่าธรรมเนียม", value: isReady ? totals.value.fee : null, unit: "บาท", note: "ไม่หักจากกำไร" },
+    { label: "ค่าธรรมเนียมที่ถูกหัก", value: isReady ? totals.value.fee : null, unit: "บาท", note: "ก่อนเงินเข้าบัญชี" },
     { label: "รอเงินเข้า", value: isPendingKnown.value ? props.pending.total.value : null, unit: "บาท", note: isPendingKnown.value ? `${formatMoney(count)} รายการ · ทุกช่วงเวลา` : "ทุกช่วงเวลา", tone: isPendingKnown.value && count ? "rbc-text-warn" : "", hasList: count > 0 },
   ];
 });
@@ -143,7 +143,7 @@ const exportCsv = () => {
   const sizes = new Map<string, number>();
   for (const { payment } of lines) if (payment.bank_deposit_id) sizes.set(payment.bank_deposit_id, (sizes.get(payment.bank_deposit_id) ?? 0) + 1);
   const shared = [...sizes].filter(([, size]) => size > 1).map(([id]) => id);
-  const header = ["วันที่เงินเข้า", "สินค้า", "SKU", "วันที่ขาย", "วิธีรับเงิน", "ผ่อน (เดือน)", "บัญชีรับเงิน", "ธนาคาร", "เจ้าของบัญชี", "ประเภทบัญชี", "จำนวนเงิน", "ค่าธรรมเนียม", "เข้าสุทธิ", "เงินก้อนเดียวกัน", "สลิป", "เลขที่รายการ"];
+  const header = ["วันที่เงินเข้า", "สินค้า", "SKU", "วันที่ขาย", "วิธีรับเงิน", "ผ่อน (เดือน)", "บัญชีรับเงิน", "ธนาคาร", "เจ้าของบัญชี", "ประเภทบัญชี", "จำนวนเงิน", "ค่าธรรมเนียมที่ถูกหัก", "เข้าสุทธิ", "เงินก้อนเดียวกัน", "สลิป", "เลขที่รายการ"];
   const formatKey = (key: string) => key.split("-").reverse().join("/");
   const toCsvDate = (value: unknown) => {
     const date = toLocalDate(value);

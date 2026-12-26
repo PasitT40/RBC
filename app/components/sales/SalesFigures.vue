@@ -35,6 +35,8 @@ const figures = computed(() => FIGURES.map((figure) => {
     },
   };
 }));
+/** กำไร = ยอดขาย − ต้นทุน − ค่าธรรมเนียม ส่วนที่หายไปจากสองช่องแรกจึงเป็นค่าธรรมเนียม */
+const fees = computed(() => Math.round((props.totals.sales - props.totals.cost - props.totals.profit) * 100) / 100);
 </script>
 
 <template>
@@ -45,6 +47,7 @@ const figures = computed(() => FIGURES.map((figure) => {
     <div v-for="figure in figures" :key="figure.key" class="figure">
       <dt>{{ figure.label }}</dt>
       <dd :class="['figure__value rbc-num', figure.tone]">{{ formatMoney(figure.value) }} <small>{{ figure.unit }}</small></dd>
+      <dd v-if="figure.key === 'profit' && fees > 0" class="figure__fees rbc-num">หักค่าธรรมเนียม {{ formatMoney(fees) }} บาทแล้ว</dd>
       <dd v-if="figure.comparison" class="figure__compare">
         <template v-if="figure.comparison.hasBase">
           <span v-if="figure.comparison.percent !== null" :class="['delta rbc-num', figure.comparison.className]"><span v-if="figure.comparison.arrow" aria-hidden="true">{{ figure.comparison.arrow }}</span>{{ figure.comparison.percent }}%</span>
@@ -65,6 +68,7 @@ const figures = computed(() => FIGURES.map((figure) => {
 .figure__value { font-size: 28px; font-weight: 600; line-height: 1.3; white-space: nowrap; }
 .figure__value small { font-size: 14px; font-weight: 500; color: var(--rbc-ink-2); }
 .figure .figure__compare { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; font-size: 13px; line-height: 1.5; color: var(--rbc-ink-3); }
+.figure .figure__fees { margin-top: 2px; font-size: 13px; line-height: 1.5; color: var(--rbc-ink-2); }
 .delta { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: var(--rbc-r-sm); font-weight: 600; }
 .up { color: var(--rbc-ok-text); background: var(--rbc-ok-bg); }
 .down { color: var(--rbc-danger-text); background: var(--rbc-danger-bg); }

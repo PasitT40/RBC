@@ -169,7 +169,7 @@ const save = async () => {
           <span class="rbc-suffix">บาท</span>
         </div>
         <div v-if="isActualValid && !invalid" class="rbc-hint" role="status">
-          <template v-if="fee">ค่าธรรมเนียมที่ถูกหัก <b class="rbc-num">{{ formatMoney(fee) }} บาท</b> ไม่หักจากกำไร</template>
+          <template v-if="fee">ค่าธรรมเนียมที่ถูกหัก <b class="rbc-num">{{ formatMoney(fee) }} บาท</b> จะหักจากกำไรของการขาย</template>
           <template v-else>ถ้าเงินเข้าน้อยกว่านี้เพราะถูกหักค่าธรรมเนียม ให้แก้เป็นยอดที่เห็นในแอปธนาคาร</template>
         </div>
       </UiField>

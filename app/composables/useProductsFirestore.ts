@@ -16,6 +16,7 @@ import { assertPublicReadyProduct, normalizeProductSlug, sanitizeProductImageUrl
 import { buildReservationDoc, cleanupReservation, newReservationRef, normalizeReservation } from "./firestore/reservations";
 import { allocateNextProductSku } from "./firestore/sku";
 import { globalRef } from "./firestore/utils";
+import { calcSaleProfit } from "../utils/payments";
 
 export function useProductsFirestore() {
   const { $db, $storage } = useNuxtApp() as { $db: any; $storage: any };
@@ -384,7 +385,7 @@ export function useProductsFirestore() {
         // come from it. A cancelled sale has already been taken out of the totals.
         if (orderRef && order?.status === "CONFIRMED") {
           const costDelta = newCost - Number(order.cost_price_at_sale ?? 0);
-          const newProfit = Number(order.sold_price ?? 0) - newCost;
+          const newProfit = calcSaleProfit(order.sold_price, newCost, order.payments);
           const profitDelta = newProfit - Number(order.profit ?? 0);
 
           if (costDelta !== 0 || profitDelta !== 0) {
