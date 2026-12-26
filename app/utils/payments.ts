@@ -119,6 +119,8 @@ const normalizePayment = (input: OrderPaymentInput, previous: OrderPayment | und
   if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error("Invalid payment amount");
   const fee = toSatang(input.fee);
   if (!Number.isSafeInteger(fee) || fee < 0 || fee > amount) throw new Error("Invalid payment fee");
+  const extraCost = toSatang(input.extra_cost);
+  if (!Number.isSafeInteger(extraCost) || extraCost < 0) throw new Error("Invalid extra cost");
   const receivedDate = input.received_date ?? null;
   if (receivedDate !== null && !isPaymentDate(receivedDate, today)) throw new Error("Invalid payment date");
   const accountId = input.account_id || null;
@@ -141,6 +143,7 @@ const normalizePayment = (input: OrderPaymentInput, previous: OrderPayment | und
     bank_deposit_id: isSameCredit ? previous.bank_deposit_id ?? null : null,
     // เปลี่ยนสลิปได้ทาง savePaymentSlips เท่านั้น
     slip_path: previous?.slip_path ?? null,
+    ...(extraCost ? { extra_cost: toBaht(extraCost) } : {}),
     ...(months ? { installment_months: months } : {}),
   };
 };
@@ -162,10 +165,18 @@ export const buildPaymentFields = (input: {
   return derivePaymentFields(rows, rev);
 };
 
-const COMPARED_FIELDS = ["id", "method", "amount", "fee", "account_id", "received_date", "bank_deposit_id", "slip_path", "installment_months"] as const;
+const COMPARED_FIELDS = ["id", "method", "amount", "fee", "extra_cost", "account_id", "received_date", "bank_deposit_id", "slip_path", "installment_months"] as const;
 /** เทียบทีละช่อง เพราะ Firestore ไม่รักษาลำดับ key */
 export const arePaymentsEqual = (a: OrderPayment[], b: OrderPayment[] = []): boolean =>
   a.length === b.length && a.every((payment, index) => COMPARED_FIELDS.every((field) => (payment[field] ?? null) === (b[index]![field] ?? null)));
+
+/** ค่าธรรมเนียมทั้งหมดของการขาย: ที่ถูกหักก่อนเงินเข้า กับที่ร้านจ่ายเอง */
+export const sumPaymentCosts = (payments: OrderPayment[] | undefined): number =>
+  toBaht((payments ?? []).reduce((sum, payment) => sum + toSatang(payment.fee) + toSatang(payment.extra_cost), 0));
+
+/** กำไร = ราคาขาย − ราคาทุน − ค่าธรรมเนียม ทุกที่ที่เขียนกำไรต้องใช้ฟังก์ชันนี้ */
+export const calcSaleProfit = (soldPrice: unknown, costPrice: unknown, payments: OrderPayment[] | undefined): number =>
+  toBaht(toSatang(soldPrice) - toSatang(costPrice) - toSatang(sumPaymentCosts(payments)));
 
 export const listSlipPaths = (payments: OrderPayment[] | undefined): string[] =>
   (payments ?? []).flatMap((payment) => (payment.slip_path ? [payment.slip_path] : []));
@@ -186,6 +197,15 @@ export const splitFee = (totalFee: number, amounts: number[]): number[] => {
   }
   return shares.map((share) => toBaht(share.value));
 };
+
+/** ค่าธรรมเนียมที่ร้านจ่ายเองของหลายรายการรวมกัน แบ่งตามสัดส่วนยอด รายการเดียวใส่เกินยอดได้ */
+export const splitExtraCost = (total: number, amounts: number[]): number[] => {
+  const cost = toSatang(total);
+  if (!Number.isSafeInteger(cost) || cost < 0) throw new Error("Invalid extra cost");
+  return amounts.length === 1 ? [toBaht(cost)] : splitFee(total, amounts);
+};
+export const withExtraCost = ({ extra_cost: _previous, ...payment }: OrderPayment, cost: number): OrderPayment =>
+  (cost ? { ...payment, extra_cost: cost } : payment);
 
 /* ---------- รวมยอด ---------- */
 

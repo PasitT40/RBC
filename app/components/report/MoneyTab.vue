@@ -87,9 +87,9 @@ const figures = computed(() => {
   const isReady = Boolean(summary.value);
   const count = props.pending.items.value.length;
   return [
-    { label: "เงินเข้าบัญชี (สุทธิ)", value: isReady ? totals.value.net : null, unit: "บาท", note: "หลังหักค่าธรรมเนียม" },
+    { label: "เงินเข้าบัญชี (สุทธิ)", value: isReady ? totals.value.net : null, unit: "บาท", note: "หลังถูกหักค่าธรรมเนียม" },
     { label: "จำนวนครั้งที่เงินเข้า", value: isReady ? totals.value.credits : null, unit: "ครั้ง", note: "เงินก้อนเดียวนับ 1 ครั้ง" },
-    { label: "ค่าธรรมเนียม", value: isReady ? totals.value.fee : null, unit: "บาท", note: "ไม่หักจากกำไร" },
+    { label: "ค่าธรรมเนียมที่ถูกหัก", value: isReady ? totals.value.fee : null, unit: "บาท", note: "ก่อนเงินเข้าบัญชี" },
     { label: "รอเงินเข้า", value: isPendingKnown.value ? props.pending.total.value : null, unit: "บาท", note: isPendingKnown.value ? `${formatMoney(count)} รายการ · ทุกช่วงเวลา` : "ทุกช่วงเวลา", tone: isPendingKnown.value && count ? "rbc-text-warn" : "", hasList: count > 0 },
   ];
 });
@@ -143,7 +143,7 @@ const exportCsv = () => {
   const sizes = new Map<string, number>();
   for (const { payment } of lines) if (payment.bank_deposit_id) sizes.set(payment.bank_deposit_id, (sizes.get(payment.bank_deposit_id) ?? 0) + 1);
   const shared = [...sizes].filter(([, size]) => size > 1).map(([id]) => id);
-  const header = ["วันที่เงินเข้า", "สินค้า", "SKU", "วันที่ขาย", "วิธีรับเงิน", "ผ่อน (เดือน)", "บัญชีรับเงิน", "ธนาคาร", "เจ้าของบัญชี", "ประเภทบัญชี", "จำนวนเงิน", "ค่าธรรมเนียม", "เข้าสุทธิ", "เงินก้อนเดียวกัน", "สลิป", "เลขที่รายการ"];
+  const header = ["วันที่เงินเข้า", "สินค้า", "SKU", "วันที่ขาย", "วิธีรับเงิน", "ผ่อน (เดือน)", "บัญชีรับเงิน", "ธนาคาร", "เจ้าของบัญชี", "ประเภทบัญชี", "จำนวนเงิน", "ค่าธรรมเนียมที่ถูกหัก", "เข้าสุทธิ", "เงินก้อนเดียวกัน", "สลิป", "เลขที่รายการ"];
   const formatKey = (key: string) => key.split("-").reverse().join("/");
   const toCsvDate = (value: unknown) => {
     const date = toLocalDate(value);
@@ -198,7 +198,7 @@ const exportCsv = () => {
       <template v-else>
         <div class="rbc-tablewrap desktop">
           <table class="rbc-t">
-            <thead><tr><th scope="col">บัญชี</th><th scope="col" class="rbc-r">เข้าสุทธิ (บาท)</th><th scope="col" class="rbc-r">จำนวนครั้ง</th><th scope="col" class="rbc-r">ค่าธรรมเนียม</th><th v-if="isPendingKnown" scope="col" class="rbc-r">รอเงินเข้า (บาท)</th></tr></thead>
+            <thead><tr><th scope="col">บัญชี</th><th scope="col" class="rbc-r">เข้าสุทธิ (บาท)</th><th scope="col" class="rbc-r">จำนวนครั้ง</th><th scope="col" class="rbc-r">ค่าธรรมเนียมที่ถูกหัก</th><th v-if="isPendingKnown" scope="col" class="rbc-r">รอเงินเข้า (บาท)</th></tr></thead>
             <tbody>
               <tr v-for="row in rows" :key="row.id">
                 <td><div class="strong rbc-num">{{ accountLabel(row.account) }} <span v-if="row.isClosed" class="rbc-badge rbc-badge--del">ปิดใช้แล้ว</span></div><div class="minor">{{ bankAndHolder(row.account) }}</div></td>
@@ -218,10 +218,10 @@ const exportCsv = () => {
         <ul class="phone">
           <li v-for="row in rows" :key="row.id">
             <span class="strong rbc-num">{{ accountLabel(row.account) }} <span v-if="row.isClosed" class="rbc-badge rbc-badge--del">ปิดใช้แล้ว</span></span><b class="rbc-num right">{{ orDash(row.net) }}</b>
-            <span class="minor rbc-num">{{ BANK_LABELS[row.account.bank] }} · {{ row.credits }} ครั้ง<template v-if="row.fee"> · ค่าธรรมเนียม {{ formatMoney(row.fee) }}</template></span>
+            <span class="minor rbc-num">{{ BANK_LABELS[row.account.bank] }} · {{ row.credits }} ครั้ง<template v-if="row.fee"> · ถูกหัก {{ formatMoney(row.fee) }}</template></span>
             <span v-if="isPendingKnown && row.pending" class="minor rbc-num right rbc-text-warn strong">รอเงินเข้า {{ formatMoney(row.pending) }}</span>
           </li>
-          <li class="phone__total"><span class="strong">รวมเข้าบัญชี</span><b class="rbc-num right">{{ orDash(totals.net) }}</b><span class="minor rbc-num">{{ formatMoney(totals.credits) }} ครั้ง · ค่าธรรมเนียม {{ formatMoney(totals.fee) }}</span></li>
+          <li class="phone__total"><span class="strong">รวมเข้าบัญชี</span><b class="rbc-num right">{{ orDash(totals.net) }}</b><span class="minor rbc-num">{{ formatMoney(totals.credits) }} ครั้ง · ถูกหัก {{ formatMoney(totals.fee) }}</span></li>
           <li v-for="row in others" :key="row.name">
             <span class="strong">{{ row.name }}</span><b class="rbc-num right">{{ orDash(row.net) }}</b>
             <span class="minor rbc-num">{{ row.text }} · {{ row.credits }} ครั้ง</span>

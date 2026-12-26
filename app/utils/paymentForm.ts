@@ -23,6 +23,8 @@ export type PaymentRow = {
   /** null = ตามวันที่ขาย */
   date: string | null;
   fee: string;
+  /** ค่าส่ง ค่าน้ำมัน ที่ร้านจ่ายเอง ใส่ได้ทุกวิธีรับเงิน */
+  extraCost: string;
   /** แสดงระหว่างบันทึกการขายเท่านั้น ไม่ถูกเก็บ */
   tag: "" | "มัดจำ" | "ส่วนที่เหลือ";
   isDateGuess: boolean;
@@ -34,7 +36,7 @@ export type PaymentRow = {
   leavesDeposit: boolean;
 };
 
-export type RowErrors = { amount?: string; date?: string; fee?: string };
+export type RowErrors = { amount?: string; date?: string; fee?: string; extraCost?: string };
 export type PaymentErrors = { isTotalWrong: boolean; rows: Record<string, RowErrors> };
 
 /** บัตรและ COD เงินเข้าทีหลัง ส่วนโอนและเงินสดรับแล้วตอนขาย */
@@ -42,7 +44,7 @@ export const isPaidLater = (method: PaymentMethod) => method === "CREDIT_CARD" |
 
 export const newPaymentRow = (over: Partial<PaymentRow> = {}): PaymentRow => ({
   id: crypto.randomUUID(), isSaved: false, method: "TRANSFER", installment: null, accountId: undefined, savedAccount: null, amount: null,
-  isReceived: !isPaidLater(over.method ?? "TRANSFER"), date: null, fee: "", tag: "", isDateGuess: false,
+  isReceived: !isPaidLater(over.method ?? "TRANSFER"), date: null, fee: "", extraCost: "", tag: "", isDateGuess: false,
   slipFile: null, slipUrl: "", savedSlip: null, removesSlip: false, depositId: null, leavesDeposit: false,
   ...over,
 });
@@ -58,6 +60,7 @@ export const rowFromPayment = (payment: OrderPayment): PaymentRow => newPaymentR
   isReceived: payment.received_date !== null,
   date: payment.received_date,
   fee: payment.fee ? String(payment.fee) : "",
+  extraCost: payment.extra_cost ? String(payment.extra_cost) : "",
   savedSlip: payment.slip_path ?? null,
   depositId: payment.bank_deposit_id ?? null,
 });
@@ -127,6 +130,7 @@ export const validatePayments = (rows: PaymentRow[], price: number | undefined, 
       if (!Number.isFinite(fee) || fee < 0) found.fee = "ค่าธรรมเนียมต้องเป็นตัวเลข 0 ขึ้นไป เช่น 120 หรือ 120.50";
       else if (toSatang(fee) > toSatang(amount)) found.fee = "ค่าธรรมเนียมต้องไม่เกินจำนวนเงินของก้อนนี้";
     }
+    if (!Number.isSafeInteger(toSatang(parseMoney(row.extraCost)))) found.extraCost = "ค่าธรรมเนียมที่ร้านจ่ายต้องเป็นตัวเลข 0 ขึ้นไป เช่น 120 หรือ 120.50";
     if (Object.keys(found).length) errors.rows[row.id] = found;
   });
   return errors;
@@ -176,6 +180,7 @@ export const toPaymentInputs = (
       account_id: account ? accountId : null,
       account,
       received_date: row.isReceived ? row.date ?? baseDate : null,
+      ...(parseMoney(row.extraCost) ? { extra_cost: parseMoney(row.extraCost) } : {}),
       ...(row.method === "CREDIT_CARD" && row.installment ? { installment_months: row.installment } : {}),
       ...(row.leavesDeposit ? { leaves_deposit: true } : {}),
     };
@@ -201,7 +206,7 @@ export const checkFreshOrder = (
   if (step !== 1 || !depositId) return "changed";
   const expected = (current.payments ?? []).map((payment) => {
     const saved = payment.bank_deposit_id === depositId ? latest?.payments?.find(({ id }) => id === payment.id) : undefined;
-    return saved ? { ...payment, account_id: saved.account_id, received_date: saved.received_date, fee: saved.fee } : payment;
+    return saved ? { ...payment, account_id: saved.account_id, received_date: saved.received_date, fee: saved.fee, extra_cost: saved.extra_cost } : payment;
   });
   return arePaymentsEqual(expected, latest?.payments) ? "" : "changed";
 };
@@ -230,6 +235,7 @@ export const matchSavedSale = (
     && sent.payments.every((payment, index) => {
       const other = savedPayments[index]!;
       return isSameMoney(payment, other) && toSatang(payment.fee) === toSatang(other.fee)
+        && toSatang(payment.extra_cost) === toSatang(other.extra_cost)
         && payment.account_id === other.account_id && payment.received_date === other.received_date
         && (payment.installment_months ?? null) === (other.installment_months ?? null);
     });

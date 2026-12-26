@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AccountSelect from "./AccountSelect.vue";
+import ExtraCostField from "./ExtraCostField.vue";
 import InstallmentPicker from "./InstallmentPicker.vue";
 import MethodPicker from "./MethodPicker.vue";
 import SlipPickButton from "./SlipPickButton.vue";
@@ -60,6 +61,15 @@ const setFee = (row: PaymentRow, value: string) => {
   row.fee = value;
   clearError(row, "fee");
 };
+const setExtraCost = (row: PaymentRow, value: string) => {
+  row.extraCost = value;
+  clearError(row, "extraCost");
+};
+/** ค่าส่งของ COD มักถูกหักจากยอดที่โอนมา ถ้าใส่ที่นี่ด้วยกำไรจะถูกหักสองครั้ง */
+const extraHint = (row: PaymentRow, index = 0) => (index > 0 ? "ถ้าใส่ที่ก้อนอื่นแล้ว ไม่ต้องใส่ซ้ำ"
+  : row.method === "COD" ? "เฉพาะที่ร้านจ่ายแยกเอง เช่น ค่าน้ำมัน ส่วนที่ขนส่งหักจากยอด COD ระบบคิดให้ตอนยืนยันเงินเข้า"
+    : row.method === "CREDIT_CARD" ? "เช่น ค่าส่ง + ค่าน้ำมัน ไม่ต้องใส่ค่าธรรมเนียมบัตรที่ธนาคารหัก"
+      : undefined);
 const showsFee = (row: PaymentRow) => row.isReceived && row.method !== "CASH" && (isPaidLater(row.method) || row.fee !== "");
 
 const focus = async (selector: string) => {
@@ -128,6 +138,7 @@ const totalTone = computed(() => (price.value !== undefined && !amounts.value.di
           <template v-if="single.isReceived"><span>เงินเข้าแล้ว <b class="rbc-num">{{ formatDateShort(dateOf(single), "ยังไม่มีวันที่") }}</b></span><button type="button" class="rbc-link" aria-label="แก้วันที่เงินเข้า" @click="showDetail">แก้วันที่</button></template>
           <template v-else><span>ยืนยันเมื่อเงินเข้าได้ที่หน้ารายงาน</span><button type="button" class="rbc-link" @click="showDetail">แก้ไข</button></template>
         </div>
+        <ExtraCostField :hint="extraHint(single)" :model-value="single.extraCost" :error="errors.rows[single.id]?.extraCost" @update:model-value="setExtraCost(single, $event)" />
         <div class="pay__line">
           <template v-if="single.method !== 'CASH'">
             <button v-if="single.slipFile" type="button" class="rbc-btn slip-on" aria-label="ดูสลิปที่แนบ" @click="viewer?.open(single)"><img :src="single.slipUrl" alt="">สลิป</button>
@@ -165,12 +176,13 @@ const totalTone = computed(() => (price.value !== undefined && !amounts.value.di
               <span v-if="row.isDateGuess && !invalid" class="rbc-hint rbc-text-warn part__guess">มาจากวันที่บันทึกการจอง ตรวจว่าตรงกับวันรับมัดจำ</span>
             </UiField>
             <div v-else class="rbc-hint part__full">ยืนยันเมื่อเงินเข้าได้ที่หน้ารายงาน › เงินเข้าบัญชี</div>
-            <UiField v-if="showsFee(row)" v-slot="{ id, describedBy, invalid }" label="ค่าธรรมเนียมที่ถูกหัก (ถ้ามี)" :error="errors.rows[row.id]?.fee" :hint="depositOf(row) ? 'ส่วนแบ่งจากค่าธรรมเนียมรวมของเงินก้อนนี้ ไม่หักจากกำไร' : 'ไม่หักจากกำไร'">
+            <UiField v-if="showsFee(row)" v-slot="{ id, describedBy, invalid }" class="part__full" label="ค่าธรรมเนียมที่ถูกหักก่อนเงินเข้า (ถ้ามี)" :error="errors.rows[row.id]?.fee" :hint="depositOf(row) ? 'ส่วนแบ่งจากค่าธรรมเนียมรวมของเงินก้อนนี้ หักจากกำไร' : 'ธนาคารหรือขนส่งหักไว้ หักจากกำไร'">
               <div class="rbc-inwrap">
                 <input :id="id" class="rbc-input rbc-num part__money" type="text" inputmode="decimal" autocomplete="off" placeholder="0" :value="row.fee" :aria-invalid="invalid" :aria-describedby="describedBy" @input="setFee(row, ($event.target as HTMLInputElement).value)">
                 <span class="rbc-suffix">บาท</span>
               </div>
             </UiField>
+            <ExtraCostField class="part__full" :hint="extraHint(row, index)" :model-value="row.extraCost" :error="errors.rows[row.id]?.extraCost" @update:model-value="setExtraCost(row, $event)" />
             <div v-if="depositOf(row)" class="rbc-hint part__full" role="status">
               <template v-if="depositOf(row)!.status === 'loading'">กำลังตรวจรายการที่เข้าเป็นเงินก้อนเดียวกัน…</template>
               <template v-else-if="depositOf(row)!.status === 'error'">โหลดรายการในเงินก้อนเดียวกันไม่สำเร็จ จึงยังแก้วันที่และบัญชีไม่ได้ <button type="button" class="rbc-link" @click="emit('retry-deposit', row.depositId!)">ลองใหม่</button></template>

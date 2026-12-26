@@ -110,7 +110,7 @@ const settleClose = (isLeaving: boolean) => {
   if (leaveDialogOpen.value) settleLeave(isLeaving);
 };
 
-const publish = (fields: OrderPaymentFields) => {
+const publish = (fields: OrderPaymentFields & { profit?: number }) => {
   if (!order.value) return;
   order.value = { ...order.value, ...fields };
   emit("changed", [order.value]);
@@ -193,7 +193,7 @@ const save = async () => {
           const payment = received.find(({ id }) => id === paymentId)!;
           return { paymentId, url: payments.rows.value.find(({ id }) => id === paymentId)?.slipUrl ?? "", text: `${describeMethod(payment)} ${formatMoney(payment.amount)} บาท` };
         }),
-        onSaved: (latest) => emit("changed", [{ ...target, ...latest }]),
+        onSaved: (latest) => emit("changed", [{ ...target, ...fields, ...latest }]),
         onDone: finish,
       });
     } else {
@@ -243,7 +243,7 @@ const onDepositSaved = async ({ orderIds, receivedDate, depositId }: { orderIds:
       const payment = latest.payments?.find((item) => item.id === row.id);
       if (!payment || !row.depositId || payment.bank_deposit_id !== row.depositId) continue;
       const fresh = rowFromPayment(payment);
-      Object.assign(row, { accountId: fresh.accountId, savedAccount: fresh.savedAccount, date: fresh.date, fee: fresh.fee });
+      Object.assign(row, { accountId: fresh.accountId, savedAccount: fresh.savedAccount, date: fresh.date, fee: fresh.fee, extraCost: fresh.extraCost });
     }
     if (JSON.stringify(payments.rows.value) === JSON.stringify((latest.payments ?? []).map(rowFromPayment))) payments.markUntouched();
     loadDeposits(latest);

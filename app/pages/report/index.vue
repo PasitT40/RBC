@@ -11,7 +11,7 @@ import { TOO_MANY_ORDERS_MESSAGE, type BrandPoint } from "~/composables/useDashb
 import { downloadCsv } from "~/utils/csv";
 import { formatDateRange, formatDateShort, formatMoney, formatMonthKey, formatSigned } from "~/utils/format";
 import { describeOrderPayments } from "~/utils/paymentForm";
-import { MAX_PAYMENT_MONTHS } from "~/utils/payments";
+import { MAX_PAYMENT_MONTHS, sumPaymentCosts } from "~/utils/payments";
 import {
   getPeriodDates, getPeriodWindow, groupByBrand, ordersInPeriod, ordersInPreviousPeriod, sumOrders, toLocalDate,
   type SalesPeriod, type SalesTotals,
@@ -293,7 +293,7 @@ const exportCsv = async () => {
       return;
     }
 
-    const header = ["เลขที่รายการ", "SKU", "หมวดหมู่", "สินค้า", "แบรนด์", "วันที่ขาย", "ราคาทุน", "ราคาขาย", "กำไรสุทธิ", "ช่องทางการขาย", "วิธีรับเงิน", "บัญชีรับเงิน", "สถานะเงิน", "สลิป"];
+    const header = ["เลขที่รายการ", "SKU", "หมวดหมู่", "สินค้า", "แบรนด์", "วันที่ขาย", "ราคาทุน", "ราคาขาย", "กำไรสุทธิ", "ช่องทางการขาย", "วิธีรับเงิน", "บัญชีรับเงิน", "สถานะเงิน", "สลิป", "ค่าธรรมเนียมรวม"];
     const lines = exportRows.map((row) => [
       row.id,
       row.sku,
@@ -306,6 +306,7 @@ const exportCsv = async () => {
       String(row.profit),
       row.sold_channel,
       ...describeOrderPayments(row.order, bankAccounts.accounts.value).csv,
+      String(sumPaymentCosts(row.order.payments)),
     ]);
 
     downloadCsv(fileName, [header, ...lines]);
@@ -369,6 +370,9 @@ const paymentsDialog = ref<InstanceType<typeof OrderPaymentsDialog> | null>(null
 const onOrdersChanged = (orders: OrderRecord[]) => {
   const changed = new Map(orders.map((order) => [order.id, order]));
   if (showsMissing.value) justFilled.value = new Set([...justFilled.value, ...rows.value.filter((row) => changed.has(row.id) && isMissingPayments(row)).map((row) => row.id)]);
+  // ค่าธรรมเนียมเปลี่ยนกำไร ยอดรวมด้านบนต้องขยับตามโดยไม่ต้องโหลดใหม่
+  const profitChange = rows.value.reduce((sum, row) => (changed.has(row.id) ? sum + Number(changed.get(row.id)!.profit ?? 0) - row.profit : sum), 0);
+  if (profitChange) totals.value = { ...totals.value, profit: Math.round((totals.value.profit + profitChange) * 100) / 100 };
   rows.value = rows.value.map((row) => (changed.has(row.id) ? toReportRow(changed.get(row.id)!) : row));
   void pending.load();
 };

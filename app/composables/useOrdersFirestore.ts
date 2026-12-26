@@ -1,13 +1,13 @@
-import { Timestamp, collection, doc, getDocFromServer, getDocs, increment, limit, orderBy, query, runTransaction, serverTimestamp, startAfter, where, type QueryConstraint } from "firebase/firestore";
+import { Timestamp, collection, doc, getDocFromServer, getDocs, increment, limit, orderBy, query, runTransaction, serverTimestamp, startAfter, where, type QueryConstraint, type Transaction } from "firebase/firestore";
 import type {
-  ConfirmBankDepositInput, ConfirmSaleInput, DeleteCancelledSlipInput, OrderPayment, OrderRecord, OrderStatus, PageCursor, PageResult, PaymentOrdersResult,
+  ConfirmBankDepositInput, ConfirmSaleInput, DeleteCancelledSlipInput, OrderPayment, OrderPaymentFields, OrderRecord, OrderStatus, PageCursor, PageResult, PaymentOrdersResult,
   ProductRecord, ProductStatus, ReportPageInput, SaveOrderPaymentsInput, SavePaymentSlipsInput,
 } from "./firestore/types";
 import { cleanupPaymentSlips, deletePaymentSlip, deletePaymentSlips, readPaymentSlip, uploadPaymentSlip } from "./firestore/media";
 import { assertSellableProduct, getProductStatus } from "./firestore/products";
 import { cleanupReservation } from "./firestore/reservations";
 import { globalRef, monthKey, normalizeDashboardPeriod } from "./firestore/utils";
-import { MAX_DEPOSIT_ORDERS, arePaymentsEqual, buildPaymentFields, derivePaymentFields, isPaymentDate, listMonths, listSlipPaths, splitFee, toAccountSnapshot } from "../utils/payments";
+import { MAX_DEPOSIT_ORDERS, arePaymentsEqual, buildPaymentFields, calcSaleProfit, derivePaymentFields, isPaymentDate, listMonths, listSlipPaths, splitExtraCost, splitFee, toAccountSnapshot, toSatang, withExtraCost } from "../utils/payments";
 
 const MAX_RECEIVED_ORDERS = 5000;
 const MAX_PENDING_ORDERS = 1000;
@@ -102,7 +102,7 @@ export function useOrdersFirestore() {
     const soldAtTimestamp = Timestamp.fromDate(soldAt);
     const soldMonthKey = monthKey(soldAt);
     // Checked before the transaction. Without payments no new key may reach the order.
-    const paymentFields = payload.payments
+    const paymentFields: Partial<OrderPaymentFields> = payload.payments
       ? buildPaymentFields({ payments: payload.payments, soldPrice: Number(payload.sold_price), rev: 1 })
       : {};
 
@@ -130,7 +130,7 @@ export function useOrdersFirestore() {
       const prevStatus = getProductStatus(product);
       const soldPrice = Number(payload.sold_price);
       const costAtSale = Number(product.cost_price ?? 0);
-      const profit = soldPrice - costAtSale;
+      const profit = calcSaleProfit(soldPrice, costAtSale, paymentFields.payments);
 
       tx.set(orderRef, {
         status: "CONFIRMED",
@@ -317,6 +317,26 @@ export function useOrdersFirestore() {
     return { items: items.filter((order) => order.payments?.length), truncated: snap.size >= MAX_CANCELLED_ORDERS };
   };
 
+  /**
+   * Fees are part of profit, so an edit moves the totals by the difference from the profit stored on each order.
+   * Safe to retry: the caller has compared payments_rev in the same transaction. Each totals document is written once.
+   */
+  const applyProfitChanges = (tx: Transaction, changes: { order: OrderRecord; profit: number }[]) => {
+    const byBrand = new Map<string, number>();
+    let total = 0;
+    for (const { order, profit } of changes) {
+      const delta = toSatang(profit) - toSatang(order.profit);
+      const brandId = String(order.brand_id ?? "");
+      total += delta;
+      if (delta && brandId) byBrand.set(brandId, (byBrand.get(brandId) ?? 0) + delta);
+    }
+    if (total) tx.set(globalRef($db), { total_profit_amount: increment(total / 100), updated_at: serverTimestamp() }, { merge: true });
+    for (const [brandId, delta] of byBrand) {
+      if (delta) tx.set(doc($db, "dashboard_brand_stats", brandId), { profit_amount: increment(delta / 100), updated_at: serverTimestamp() }, { merge: true });
+    }
+  };
+  const profitOf = (order: OrderRecord, payments: OrderPayment[]) => calcSaleProfit(order.sold_price, order.cost_price_at_sale, payments);
+
   // Payment edits compare payments_rev, not updated_at: a cost edit also changes updated_at.
   const saveOrderPayments = async (input: SaveOrderPaymentsInput) => {
     // Slips the write leaves without a payment. Set only by the run that writes: a later run sees the saved order.
@@ -335,11 +355,13 @@ export function useOrdersFirestore() {
       // built from the stored payments, a slip added on another device would look like part of this save.
       if (rev === input.expectedRev + 1) {
         const saved = build(rev, input.previous);
-        if (arePaymentsEqual(saved.payments, order.payments)) return saved;
+        if (arePaymentsEqual(saved.payments, order.payments)) return { ...saved, profit: Number(order.profit ?? 0) };
       }
       if (rev !== input.expectedRev) throw new Error("Payments have changed");
 
-      const next = build(rev + 1, order.payments);
+      const fields = build(rev + 1, order.payments);
+      const next = { ...fields, profit: profitOf(order, fields.payments) };
+      applyProfitChanges(tx, [{ order, profit: next.profit }]);
       tx.update(oRef, { ...next, updated_at: serverTimestamp() });
       const kept = listSlipPaths(next.payments);
       removedSlips = listSlipPaths(order.payments).filter((path) => !kept.includes(path));
@@ -462,7 +484,7 @@ export function useOrdersFirestore() {
 
   /** Marks payments of many sales as one bank credit, or corrects a saved one. All orders change, or none. */
   const confirmBankDeposit = async (input: ConfirmBankDepositInput) => {
-    const { bankDepositId, accountId, receivedDate, totalFee } = input;
+    const { bankDepositId, accountId, receivedDate, totalFee, totalExtraCost } = input;
     const targets = [...input.targets].sort((a, b) => (a.orderId < b.orderId ? -1 : 1));
     if (!bankDepositId || !targets.length || new Set(targets.map((target) => target.orderId)).size !== targets.length
       || targets.some(({ paymentIds }) => !paymentIds.length || new Set(paymentIds).size !== paymentIds.length)) {
@@ -489,12 +511,16 @@ export function useOrdersFirestore() {
 
       const selected = rows.flatMap((row) => row.selected.map((payment) => ({ orderId: row.orderId, payment })));
       const fees = splitFee(totalFee, selected.map(({ payment }) => payment.amount));
+      const extraCosts = totalExtraCost === undefined ? null : splitExtraCost(totalExtraCost, selected.map(({ payment }) => payment.amount));
+      const extraByPayment = new Map(selected.map(({ orderId, payment }, index) => [`${orderId}:${payment.id}`, extraCosts?.[index] ?? payment.extra_cost ?? 0]));
+      const extraOf = (orderId: string, payment: OrderPayment) => extraByPayment.get(`${orderId}:${payment.id}`)!;
       const feeByPayment = new Map(selected.map(({ orderId, payment }, index) => [`${orderId}:${payment.id}`, fees[index]!]));
       const feeOf = (orderId: string, payment: OrderPayment) => feeByPayment.get(`${orderId}:${payment.id}`)!;
 
       // The answer to an earlier attempt may have been lost: the same deposit is not saved twice.
       const isSaved = selected.every(({ orderId, payment }) => payment.bank_deposit_id === bankDepositId
-        && payment.account_id === accountId && payment.received_date === receivedDate && payment.fee === feeOf(orderId, payment));
+        && payment.account_id === accountId && payment.received_date === receivedDate && payment.fee === feeOf(orderId, payment)
+        && (payment.extra_cost ?? 0) === extraOf(orderId, payment));
       if (isSaved) return { bankDepositId, applied: false };
 
       const cancelled = failed((row) => row.order.status !== "CONFIRMED");
@@ -505,12 +531,16 @@ export function useOrdersFirestore() {
         payment.method === "CASH" || (payment.received_date !== null && payment.bank_deposit_id !== bankDepositId)));
       if (received.length) throw paymentError("Payment is already received", received);
 
+      const changes: { order: OrderRecord; profit: number }[] = [];
       for (const row of rows) {
         const payments = row.all.map((payment) => (row.paymentIds.includes(payment.id)
-          ? { ...payment, fee: feeOf(row.orderId, payment), account_id: accountId, account, received_date: receivedDate, bank_deposit_id: bankDepositId }
+          ? { ...withExtraCost(payment, extraOf(row.orderId, payment)), fee: feeOf(row.orderId, payment), account_id: accountId, account, received_date: receivedDate, bank_deposit_id: bankDepositId }
           : payment));
-        tx.update(row.ref, { ...derivePaymentFields(payments, row.expectedRev + 1), updated_at: serverTimestamp() });
+        const profit = profitOf(row.order, payments);
+        changes.push({ order: row.order, profit });
+        tx.update(row.ref, { ...derivePaymentFields(payments, row.expectedRev + 1), profit, updated_at: serverTimestamp() });
       }
+      applyProfitChanges(tx, changes);
       return { bankDepositId, applied: true };
     });
   };

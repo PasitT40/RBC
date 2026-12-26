@@ -239,7 +239,7 @@ test("payments only add their own fields to the order", async () => {
   const before = dump();
   db.reset();
   newProduct("a");
-  await sell("a", [row({ amount: 400, fee: 5 }), pending({ id: "p2", amount: 600 })]);
+  await sell("a", [row({ amount: 400 }), pending({ id: "p2", amount: 600 })]);
   const after = dump();
   const added = after["orders/o-a"];
   assert.deepEqual(PAYMENT_KEYS.map((key) => key in added), [true, true, true, true]);
@@ -313,10 +313,13 @@ test("a sale cancelled during an edit refuses the edit", async () => {
 
 test("one deposit confirms many sales, and a retry changes nothing", async () => {
   for (const id of ["a", "b", "c"]) { newProduct(id); await sell(id, [pending()]); }
-  const others = (path) => path.startsWith("orders/");
+  const others = (path) => path.startsWith("orders/") || path.startsWith("dashboard_");
   const before = dump(others);
+  const totals = db.read("dashboard_stats/global");
   assert.deepEqual(await orders.confirmBankDeposit(deposit(["c", "a", "b"], { totalFee: 100 })), { bankDepositId: "D", applied: true });
   assert.deepEqual(dump(others), before);
+  assert.deepEqual(db.read("dashboard_stats/global"), { ...totals, total_profit_amount: 1100 });
+  assert.equal(db.read("dashboard_brand_stats/b").profit_amount, 1100);
   const fees = ["a", "b", "c"].map((id) => db.read(`orders/o-${id}`).payments[0].fee);
   assert.deepEqual(fees, [33.34, 33.33, 33.33]);
   const { payment_months: months, has_pending_payment: isPending, payments_rev: rev } = db.read("orders/o-a");
@@ -326,6 +329,85 @@ test("one deposit confirms many sales, and a retry changes nothing", async () =>
   const saved = dump();
   assert.equal((await orders.confirmBankDeposit(deposit(["a", "b", "c"], { totalFee: 100 }))).applied, false);
   assert.deepEqual(dump(), saved);
+});
+
+/** Every total must equal what the confirmed orders say. */
+const checkTotals = () => {
+  const confirmed = db.paths().filter((path) => path.startsWith("orders/")).map(db.read).filter((order) => order.status === "CONFIRMED");
+  const profit = Math.round(confirmed.reduce((sum, order) => sum + order.profit, 0) * 100) / 100;
+  const near = (value) => assert.ok(Math.abs(value - profit) < 0.001, `${value} is not ${profit}`);
+  near(db.read("dashboard_stats/global").total_profit_amount);
+  near(db.read("dashboard_brand_stats/b").profit_amount);
+  for (const order of confirmed) assert.equal(order.profit, pay.calcSaleProfit(order.sold_price, order.cost_price_at_sale, order.payments));
+};
+
+test("every method takes a shop-paid fee, which lowers profit but not the money that arrives", async () => {
+  for (const [id, payment] of Object.entries({ a: row(), b: pending(), c: row({ method: "CREDIT_CARD" }), d: cash() })) {
+    newProduct(id);
+    await sell(id, [{ ...payment, extra_cost: 50.25 }]);
+    assert.equal(db.read(`orders/o-${id}`).profit, 349.75);
+    assert.equal(db.read(`orders/o-${id}`).sold_price, 1000);
+    assert.doesNotMatch(JSON.stringify(db.read(`products/${id}`)), /extra_cost|50\.25/);
+  }
+  checkTotals();
+  const summary = pay.summarizeAccounts([{ id: "o-a", ...db.read("orders/o-a") }], DEC);
+  assert.equal(summary.accounts[0].net, 1000);
+  for (const extra_cost of [-1, NaN, Infinity]) assert.throws(() => build([row({ extra_cost })], 1000), /Invalid extra cost/);
+  assert.equal("extra_cost" in build([row({ extra_cost: 0 })], 1000).payments[0], false);
+});
+
+test("profit follows a fee through add, change, retry, deposit, removal and undo", async () => {
+  newProduct("a");
+  await sell("a", [pending()]);
+  const edit = (expectedRev, over) => orders.saveOrderPayments({ orderId: "o-a", expectedRev, payments: [pending(over)], previous: db.read("orders/o-a").payments });
+  assert.equal((await edit(1, { extra_cost: 100 })).profit, 300);
+  checkTotals();
+  const stored = dump();
+  await edit(1, { extra_cost: 100 });
+  assert.deepEqual(dump(), stored);
+  await edit(2, { extra_cost: 80.5 });
+  checkTotals();
+  const target = deposit(["a"], { totalFee: 30 });
+  target.targets[0].expectedRev = 3;
+  await orders.confirmBankDeposit(target);
+  assert.deepEqual([db.read("orders/o-a").profit, db.read("orders/o-a").payments[0].extra_cost], [289.5, 80.5]);
+  checkTotals();
+  const confirmed = dump();
+  assert.equal((await orders.confirmBankDeposit(target)).applied, false);
+  assert.deepEqual(dump(), confirmed);
+  await edit(4, {});
+  assert.equal(db.read("orders/o-a").profit, 400);
+  checkTotals();
+  await edit(5, { extra_cost: 500 });
+  assert.equal(db.read("orders/o-a").profit, -100);
+  await orders.undoSale("o-a");
+  assert.equal(db.read("dashboard_stats/global").total_profit_amount, 0);
+  assert.equal(db.read("dashboard_brand_stats/b").profit_amount, 0);
+});
+
+test("confirming a deposit can set the shop-paid fee, and leaves it alone when not sent", async () => {
+  for (const id of ["a", "b"]) { newProduct(id); await sell(id, [pending({ extra_cost: id === "a" ? 70 : 0 })]); }
+  await orders.confirmBankDeposit(deposit(["a", "b"]));
+  const costs = () => ["a", "b"].map((id) => db.read(`orders/o-${id}`).payments[0].extra_cost ?? 0);
+  assert.deepEqual(costs(), [70, 0]);
+  const again = (rev, totalExtraCost) => { const input = deposit(["a", "b"], { totalExtraCost }); input.targets.forEach((target) => { target.expectedRev = rev; }); return orders.confirmBankDeposit(input); };
+  await again(2, 100.01);
+  assert.deepEqual(costs(), [50.01, 50]);
+  checkTotals();
+  const stored = dump();
+  assert.equal((await again(2, 100.01)).applied, false);
+  assert.deepEqual(dump(), stored);
+  await again(3, 0);
+  assert.equal("extra_cost" in db.read("orders/o-a").payments[0], false);
+  checkTotals();
+});
+
+test("a cancel during a fee edit leaves the totals right", async () => {
+  newProduct("a");
+  await sell("a", [pending()]);
+  db.hooks.beforeCommit = () => orders.undoSale("o-a");
+  await assert.rejects(orders.saveOrderPayments({ orderId: "o-a", expectedRev: 1, payments: [pending({ extra_cost: 90 })] }), /Order is not confirmed/);
+  assert.equal(db.read("dashboard_stats/global").total_profit_amount, 0);
 });
 
 test("one bad sale stops the whole deposit and is named", async () => {

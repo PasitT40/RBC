@@ -222,7 +222,8 @@ Payments (`payments[]`, at most 10 per order, adding up to `sold_price`):
 - id: unique within the order
 - method: `TRANSFER | CREDIT_CARD | COD | CASH` (independent of `sold_channel`)
 - amount: baht before the fee
-- fee: baht, 0 when none was entered; never taken out of `profit`
+- fee: baht the bank or courier keeps before the money arrives, 0 when none was entered; taken out of `profit`
+- extra_cost: baht the shop pays itself (postage, fuel), any method; taken out of `profit`, never out of the money that arrives; left out when 0
 - account_id and account (a copy of the account's bank, name, last4, holder name and type): both `null` for cash, or when no account was chosen
 - received_date: `YYYY-MM-DD` shop local day, `null` while the money has not arrived; may be before `sold_at`
 - bank_deposit_id: the same value on every payment that arrived as one bank credit, across orders. Not a reservation deposit
@@ -234,7 +235,8 @@ Payment semantics:
 - `payment_months` (distinct received months) and `has_pending_payment` are derived for queries; always write through `app/utils/payments.ts`
 - `payments_rev` starts at 1 and grows with every payment edit; edits compare it, because `updated_at` also changes on a cost edit
 - cash is always received, with no account and no fee
-- payments never change `sold_price`, `profit`, `dashboard_stats`, `dashboard_brand_stats` or `stats_ledger`, and are never copied to `products`
+- payments never change `sold_price` or `stats_ledger`, and are never copied to `products`
+- `profit` = `sold_price` - `cost_price_at_sale` - every `fee` and `extra_cost`; saving payments or confirming a deposit moves `total_profit_amount` and `profit_amount` by the difference in the same transaction
 - payments stay on a cancelled order; totals leave them out and report them separately
 - slips stay with a cancelled order too; none can be added, and only `deleteCancelledSlip` removes them. The report lists cancelled orders with `status == "CANCELLED"` alone (no composite index) and drops those without payments in the browser, so a slip on money that never arrived is found too
 - an open form is saved only on top of the `payments_rev` it was filled from. After its own shared-deposit correction it takes over the new number only when that is at most one higher and nothing changed except the account, date and fee of that deposit
