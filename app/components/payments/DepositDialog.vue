@@ -81,6 +81,8 @@ const actual = computed(() => parseMoney(form.actual));
 const isActualValid = computed(() => actual.value !== undefined && actual.value > 0 && toSatang(actual.value) <= toSatang(total.value));
 const fee = computed(() => (isActualValid.value ? (toSatang(total.value) - toSatang(actual.value)) / 100 : 0));
 
+const extraTyped = computed(() => parseMoney(form.extraCost) || 0);
+
 const panel = ref<HTMLElement | null>(null);
 const selectAll = (event: FocusEvent) => (event.target as HTMLInputElement).select();
 
@@ -183,6 +185,7 @@ const save = async () => {
         </div>
       </UiField>
       <ExtraCostField v-model="form.extraCost" :error="errors.extraCost" :hint="isMany ? 'รวมทุกรายการ เช่น ค่าส่ง + ค่าน้ำมัน ระบบแบ่งตามยอด หักจากกำไร' : undefined" @update:model-value="errors.extraCost = ''" />
+      <div v-if="fee && extraTyped" class="rbc-hint rbc-text-warn" role="status">รวมหักจากกำไร <b class="rbc-num">{{ formatMoney((toSatang(fee) + toSatang(extraTyped)) / 100) }} บาท</b> (ถูกหัก {{ formatMoney(fee) }} + ร้านจ่าย {{ formatMoney(extraTyped) }}) ถ้าเป็นเงินก้อนเดียวกัน ให้ลบออกจากช่อง “ค่าธรรมเนียมที่ร้านจ่าย”</div>
     </div>
     <template #footer>
       <UiButton :disabled="isSaving" @click="close">ยกเลิก</UiButton>

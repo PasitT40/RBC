@@ -130,7 +130,7 @@ export const validatePayments = (rows: PaymentRow[], price: number | undefined, 
       if (!Number.isFinite(fee) || fee < 0) found.fee = "ค่าธรรมเนียมต้องเป็นตัวเลข 0 ขึ้นไป เช่น 120 หรือ 120.50";
       else if (toSatang(fee) > toSatang(amount)) found.fee = "ค่าธรรมเนียมต้องไม่เกินจำนวนเงินของก้อนนี้";
     }
-    if (!Number.isSafeInteger(toSatang(parseMoney(row.extraCost)))) found.extraCost = "ค่าธรรมเนียมต้องเป็นตัวเลข 0 ขึ้นไป เช่น 120 หรือ 120.50";
+    if (!Number.isSafeInteger(toSatang(parseMoney(row.extraCost)))) found.extraCost = "ค่าธรรมเนียมที่ร้านจ่ายต้องเป็นตัวเลข 0 ขึ้นไป เช่น 120 หรือ 120.50";
     if (Object.keys(found).length) errors.rows[row.id] = found;
   });
   return errors;
