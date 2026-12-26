@@ -112,7 +112,7 @@ const save = async () => {
   hideLastError();
   isSaving.value = true;
   try {
-    await confirmBankDeposit({ bankDepositId, accountId: form.accountId, account, receivedDate: form.date, totalFee: fee.value, ...(toSatang(extraCost) === toSatang(openedExtraCost) ? {} : { totalExtraCost: extraCost }), targets: [...targets.values()] });
+    await confirmBankDeposit({ bankDepositId, accountId: form.accountId, account, receivedDate: form.date, totalFee: fee.value, ...(!isResultUnknown && toSatang(extraCost) === toSatang(openedExtraCost) ? {} : { totalExtraCost: extraCost }), targets: [...targets.values()] });
     isOpen.value = false;
     toast.success(isEditing.value ? `แก้เงินทั้งก้อนแล้ว ${items.value.length} รายการ`
       : isMany.value ? `ยืนยันเงินเข้าแล้ว ${items.value.length} รายการ นับเป็น 1 ครั้ง` : "ยืนยันเงินเข้าแล้ว");

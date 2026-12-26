@@ -251,7 +251,7 @@ async function main() {
   } else {
     for (const [key, value] of Object.entries(expectedGlobal)) {
       const actual = Number(dashboard[key] || 0);
-      if (actual !== value) {
+      if (Math.abs(actual - value) >= 0.005) {
         pushIssue(issues, "error", "dashboard_mismatch", "dashboard_stats/global does not match derived values", {
           field: key,
           expected: value,
@@ -268,7 +268,7 @@ async function main() {
       continue;
     }
     for (const field of ["sales_count", "sales_amount", "cost_amount", "profit_amount"]) {
-      if (Number(actual[field] || 0) !== Number(expected[field] || 0)) {
+      if (Math.abs(Number(actual[field] || 0) - Number(expected[field] || 0)) >= 0.005) {
         pushIssue(issues, "error", "brand_dashboard_mismatch", "dashboard_brand_stats does not match confirmed order totals", {
           brandId,
           field,

@@ -243,7 +243,7 @@ const onDepositSaved = async ({ orderIds, receivedDate, depositId }: { orderIds:
       const payment = latest.payments?.find((item) => item.id === row.id);
       if (!payment || !row.depositId || payment.bank_deposit_id !== row.depositId) continue;
       const fresh = rowFromPayment(payment);
-      Object.assign(row, { accountId: fresh.accountId, savedAccount: fresh.savedAccount, date: fresh.date, fee: fresh.fee });
+      Object.assign(row, { accountId: fresh.accountId, savedAccount: fresh.savedAccount, date: fresh.date, fee: fresh.fee, extraCost: fresh.extraCost });
     }
     if (JSON.stringify(payments.rows.value) === JSON.stringify((latest.payments ?? []).map(rowFromPayment))) payments.markUntouched();
     loadDeposits(latest);
