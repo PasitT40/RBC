@@ -385,6 +385,23 @@ test("profit follows a fee through add, change, retry, deposit, removal and undo
   assert.equal(db.read("dashboard_brand_stats/b").profit_amount, 0);
 });
 
+test("confirming a deposit can set the shop-paid fee, and leaves it alone when not sent", async () => {
+  for (const id of ["a", "b"]) { newProduct(id); await sell(id, [pending({ extra_cost: id === "a" ? 70 : 0 })]); }
+  await orders.confirmBankDeposit(deposit(["a", "b"]));
+  const costs = () => ["a", "b"].map((id) => db.read(`orders/o-${id}`).payments[0].extra_cost ?? 0);
+  assert.deepEqual(costs(), [70, 0]);
+  const again = (rev, totalExtraCost) => { const input = deposit(["a", "b"], { totalExtraCost }); input.targets.forEach((target) => { target.expectedRev = rev; }); return orders.confirmBankDeposit(input); };
+  await again(2, 100.01);
+  assert.deepEqual(costs(), [50.01, 50]);
+  checkTotals();
+  const stored = dump();
+  assert.equal((await again(2, 100.01)).applied, false);
+  assert.deepEqual(dump(), stored);
+  await again(3, 0);
+  assert.equal("extra_cost" in db.read("orders/o-a").payments[0], false);
+  checkTotals();
+});
+
 test("a cancel during a fee edit leaves the totals right", async () => {
   newProduct("a");
   await sell("a", [pending()]);

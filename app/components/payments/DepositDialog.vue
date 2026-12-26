@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { OrderPayment, OrderRecord } from "~/composables/firestore/types";
 import type { BankAccountList } from "~/composables/useBankAccountList";
+import ExtraCostField from "./ExtraCostField.vue";
 import { formatDateShort, formatMoney } from "~/utils/format";
 import { BANK_LABELS, describeMethod, toSatang } from "~/utils/payments";
 import { MONEY_FORMAT_HINT, accountLabel, parseMoney } from "~/utils/paymentForm";
@@ -25,13 +26,15 @@ const isSaving = ref(false);
 let hideLastError = () => {};
 const isEditing = ref(false);
 const isMixed = ref(false);
-const form = reactive({ date: "", accountId: "", actual: "" });
-const errors = reactive({ date: "", accountId: "", actual: "" });
+const form = reactive({ date: "", accountId: "", actual: "", extraCost: "" });
+const errors = reactive({ date: "", accountId: "", actual: "", extraCost: "" });
 const failedIds = ref<string[]>([]);
 const failure = ref("");
 /** สร้างครั้งเดียวต่อการเปิดกล่อง กดซ้ำหลังเน็ตหลุดจะได้ไม่นับเป็นเงินอีกก้อน */
 let bankDepositId = "";
 let isResultUnknown = false;
+/** ไม่ได้แก้ช่องนี้ ต้องไม่เฉลี่ยค่าธรรมเนียมของแต่ละรายการใหม่ */
+let openedExtraCost = 0;
 
 const sum = (pick: (payment: OrderPayment) => number) => items.value.reduce((total, { payment }) => total + toSatang(pick(payment)), 0) / 100;
 const total = computed(() => sum((payment) => payment.amount));
@@ -56,12 +59,15 @@ const open = (selected: DepositItem[], editingDepositId = "") => {
   isResultUnknown = false;
   failedIds.value = [];
   failure.value = "";
-  Object.assign(errors, { date: "", accountId: "", actual: "" });
+  Object.assign(errors, { date: "", accountId: "", actual: "", extraCost: "" });
   const accountIds = new Set(selected.map(({ payment }) => payment.account_id ?? ""));
   isMixed.value = accountIds.size > 1;
   form.accountId = accountIds.size === 1 ? [...accountIds][0]! : "";
   form.date = (editingDepositId && selected[0]?.payment.received_date) || toDateKey(new Date());
   form.actual = String((toSatang(total.value) - toSatang(sum((payment) => (editingDepositId ? payment.fee : 0)))) / 100);
+  const savedExtraCost = sum((payment) => payment.extra_cost ?? 0);
+  form.extraCost = savedExtraCost ? String(savedExtraCost) : "";
+  openedExtraCost = savedExtraCost;
   isOpen.value = true;
 };
 defineExpose({ open });
@@ -86,7 +92,10 @@ const save = async () => {
   errors.actual = isActualValid.value ? ""
     : actual.value !== undefined && toSatang(actual.value) > toSatang(total.value) ? `ยอดที่เข้าจริงต้องไม่เกิน${isEditing.value ? "ยอดเต็ม" : "ยอดที่รอ"} ${formatMoney(total.value)} บาท`
       : Number.isNaN(actual.value) ? MONEY_FORMAT_HINT : "กรุณากรอกยอดที่เข้าบัญชีจริง";
-  if (!account || errors.date || errors.actual) {
+  const extraCost = parseMoney(form.extraCost) ?? 0;
+  errors.extraCost = !Number.isSafeInteger(toSatang(extraCost)) ? MONEY_FORMAT_HINT
+    : isMany.value && toSatang(extraCost) > toSatang(total.value) ? "ค่าธรรมเนียมรวมต้องไม่เกินยอดเงินทั้งก้อน" : "";
+  if (!account || errors.date || errors.actual || errors.extraCost) {
     await nextTick();
     panel.value?.querySelector<HTMLElement>(".rbc-err input, .rbc-err select")?.focus();
     return;
@@ -103,7 +112,7 @@ const save = async () => {
   hideLastError();
   isSaving.value = true;
   try {
-    await confirmBankDeposit({ bankDepositId, accountId: form.accountId, account, receivedDate: form.date, totalFee: fee.value, targets: [...targets.values()] });
+    await confirmBankDeposit({ bankDepositId, accountId: form.accountId, account, receivedDate: form.date, totalFee: fee.value, ...(toSatang(extraCost) === toSatang(openedExtraCost) ? {} : { totalExtraCost: extraCost }), targets: [...targets.values()] });
     isOpen.value = false;
     toast.success(isEditing.value ? `แก้เงินทั้งก้อนแล้ว ${items.value.length} รายการ`
       : isMany.value ? `ยืนยันเงินเข้าแล้ว ${items.value.length} รายการ นับเป็น 1 ครั้ง` : "ยืนยันเงินเข้าแล้ว");
@@ -173,6 +182,7 @@ const save = async () => {
           <template v-else>ถ้าเงินเข้าน้อยกว่านี้เพราะถูกหักค่าธรรมเนียม ให้แก้เป็นยอดที่เห็นในแอปธนาคาร</template>
         </div>
       </UiField>
+      <ExtraCostField v-model="form.extraCost" :error="errors.extraCost" :hint="isMany ? 'รวมทุกรายการ เช่น ค่าส่ง + ค่าน้ำมัน ระบบแบ่งตามยอด หักจากกำไร' : undefined" @update:model-value="errors.extraCost = ''" />
     </div>
     <template #footer>
       <UiButton :disabled="isSaving" @click="close">ยกเลิก</UiButton>

@@ -226,6 +226,8 @@ export type ConfirmBankDepositInput = {
   account: PaymentAccountSnapshot;
   receivedDate: string;
   totalFee: number;
+  /** Baht the shop paid itself for these payments together. Left out = keep what each payment has. */
+  totalExtraCost?: number;
   /** To correct a saved deposit, send every member whose sale is still confirmed. */
   targets: { orderId: string; expectedRev: number; paymentIds: string[] }[];
 };

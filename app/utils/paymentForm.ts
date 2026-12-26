@@ -206,7 +206,7 @@ export const checkFreshOrder = (
   if (step !== 1 || !depositId) return "changed";
   const expected = (current.payments ?? []).map((payment) => {
     const saved = payment.bank_deposit_id === depositId ? latest?.payments?.find(({ id }) => id === payment.id) : undefined;
-    return saved ? { ...payment, account_id: saved.account_id, received_date: saved.received_date, fee: saved.fee } : payment;
+    return saved ? { ...payment, account_id: saved.account_id, received_date: saved.received_date, fee: saved.fee, extra_cost: saved.extra_cost } : payment;
   });
   return arePaymentsEqual(expected, latest?.payments) ? "" : "changed";
 };

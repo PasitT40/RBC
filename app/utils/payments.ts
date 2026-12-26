@@ -198,6 +198,15 @@ export const splitFee = (totalFee: number, amounts: number[]): number[] => {
   return shares.map((share) => toBaht(share.value));
 };
 
+/** ค่าธรรมเนียมที่ร้านจ่ายเองของหลายรายการรวมกัน แบ่งตามสัดส่วนยอด รายการเดียวใส่เกินยอดได้ */
+export const splitExtraCost = (total: number, amounts: number[]): number[] => {
+  const cost = toSatang(total);
+  if (!Number.isSafeInteger(cost) || cost < 0) throw new Error("Invalid extra cost");
+  return amounts.length === 1 ? [toBaht(cost)] : splitFee(total, amounts);
+};
+export const withExtraCost = ({ extra_cost: _previous, ...payment }: OrderPayment, cost: number): OrderPayment =>
+  (cost ? { ...payment, extra_cost: cost } : payment);
+
 /* ---------- รวมยอด ---------- */
 
 export type PaymentOrder = Pick<OrderRecord, "id" | "status" | "payments">;

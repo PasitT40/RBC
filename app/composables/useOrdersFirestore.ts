@@ -7,7 +7,7 @@ import { cleanupPaymentSlips, deletePaymentSlip, deletePaymentSlips, readPayment
 import { assertSellableProduct, getProductStatus } from "./firestore/products";
 import { cleanupReservation } from "./firestore/reservations";
 import { globalRef, monthKey, normalizeDashboardPeriod } from "./firestore/utils";
-import { MAX_DEPOSIT_ORDERS, arePaymentsEqual, buildPaymentFields, calcSaleProfit, derivePaymentFields, isPaymentDate, listMonths, listSlipPaths, splitFee, toAccountSnapshot, toSatang } from "../utils/payments";
+import { MAX_DEPOSIT_ORDERS, arePaymentsEqual, buildPaymentFields, calcSaleProfit, derivePaymentFields, isPaymentDate, listMonths, listSlipPaths, splitExtraCost, splitFee, toAccountSnapshot, toSatang, withExtraCost } from "../utils/payments";
 
 const MAX_RECEIVED_ORDERS = 5000;
 const MAX_PENDING_ORDERS = 1000;
@@ -484,7 +484,7 @@ export function useOrdersFirestore() {
 
   /** Marks payments of many sales as one bank credit, or corrects a saved one. All orders change, or none. */
   const confirmBankDeposit = async (input: ConfirmBankDepositInput) => {
-    const { bankDepositId, accountId, receivedDate, totalFee } = input;
+    const { bankDepositId, accountId, receivedDate, totalFee, totalExtraCost } = input;
     const targets = [...input.targets].sort((a, b) => (a.orderId < b.orderId ? -1 : 1));
     if (!bankDepositId || !targets.length || new Set(targets.map((target) => target.orderId)).size !== targets.length
       || targets.some(({ paymentIds }) => !paymentIds.length || new Set(paymentIds).size !== paymentIds.length)) {
@@ -511,12 +511,16 @@ export function useOrdersFirestore() {
 
       const selected = rows.flatMap((row) => row.selected.map((payment) => ({ orderId: row.orderId, payment })));
       const fees = splitFee(totalFee, selected.map(({ payment }) => payment.amount));
+      const extraCosts = totalExtraCost === undefined ? null : splitExtraCost(totalExtraCost, selected.map(({ payment }) => payment.amount));
+      const extraByPayment = new Map(selected.map(({ orderId, payment }, index) => [`${orderId}:${payment.id}`, extraCosts?.[index] ?? payment.extra_cost ?? 0]));
+      const extraOf = (orderId: string, payment: OrderPayment) => extraByPayment.get(`${orderId}:${payment.id}`)!;
       const feeByPayment = new Map(selected.map(({ orderId, payment }, index) => [`${orderId}:${payment.id}`, fees[index]!]));
       const feeOf = (orderId: string, payment: OrderPayment) => feeByPayment.get(`${orderId}:${payment.id}`)!;
 
       // The answer to an earlier attempt may have been lost: the same deposit is not saved twice.
       const isSaved = selected.every(({ orderId, payment }) => payment.bank_deposit_id === bankDepositId
-        && payment.account_id === accountId && payment.received_date === receivedDate && payment.fee === feeOf(orderId, payment));
+        && payment.account_id === accountId && payment.received_date === receivedDate && payment.fee === feeOf(orderId, payment)
+        && (payment.extra_cost ?? 0) === extraOf(orderId, payment));
       if (isSaved) return { bankDepositId, applied: false };
 
       const cancelled = failed((row) => row.order.status !== "CONFIRMED");
@@ -530,7 +534,7 @@ export function useOrdersFirestore() {
       const changes: { order: OrderRecord; profit: number }[] = [];
       for (const row of rows) {
         const payments = row.all.map((payment) => (row.paymentIds.includes(payment.id)
-          ? { ...payment, fee: feeOf(row.orderId, payment), account_id: accountId, account, received_date: receivedDate, bank_deposit_id: bankDepositId }
+          ? { ...withExtraCost(payment, extraOf(row.orderId, payment)), fee: feeOf(row.orderId, payment), account_id: accountId, account, received_date: receivedDate, bank_deposit_id: bankDepositId }
           : payment));
         const profit = profitOf(row.order, payments);
         changes.push({ order: row.order, profit });
